@@ -15,11 +15,12 @@ From there both are the same:
     pan     travel between annotations, captions cross-fading
     outro   the dim releases and the end caption appears
 
-A solo clip may also name a `render.chrome`: a period application window that
+A solo clip may also name a `render.chrome`: an application window that
 wraps the viewport and hosts the captions, in place of the header band and the
 caption bar. The storyboard is unchanged — intro, zoom, one beat per
 annotation, outro — but the capture is composited into the window's document
-area, and the beat's head and sub are set inside it. See `chrome_word6`.
+area, and the beat's head and sub are set inside it. See `chrome_window`
+and `chrome_word6`.
 
 The third, `explode`, is a different storyboard on one capture: the screen is
 taken apart into the rects a set of annotated pieces name, and the camera
@@ -39,7 +40,13 @@ import math
 import os
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
+import chrome_window
 import chrome_word6
+
+# `render.chrome.style` -> the module that builds it. Each provides
+# `make(cfg, size, title)`; the chrome it returns has `viewport()`, `fill` and
+# `frame(head, sub, alpha, ...)`, and may have `finish(frame)`.
+CHROMES = {"word6": chrome_word6, "window": chrome_window}
 
 def _font(*names: str) -> str | None:
     """the first of `names` that this machine actually has.
@@ -489,7 +496,10 @@ class Renderer:
                 raise SystemExit(
                     "render.chrome is for solo clips; a comparison puts two "
                     "captures side by side and a document has room for one")
-            self.chrome = chrome_word6.make(
+            style = r["chrome"].get("style", "word6")
+            if style not in CHROMES:
+                raise SystemExit(f"unknown chrome style {style!r}; have {sorted(CHROMES)}")
+            self.chrome = CHROMES[style].make(
                 r["chrome"], (self.W, self.H), r.get("title", "Untitled"))
             self.vp = self.chrome.viewport()
             self.header_h = self.vp[1]
@@ -1994,7 +2004,10 @@ class Renderer:
             d.rectangle([pos[0], pos[1], pos[0] + cwi - 1, pos[1] + chi - 1],
                         outline=th["panel_border"], width=self.k(2))
         if self.chrome:
-            return cv
+            # The capture went in as a rectangle; a chrome whose window has
+            # rounded corners puts them back over it.
+            finish = getattr(self.chrome, "finish", None)
+            return finish(cv) if finish else cv
 
         # header: intro labels cross-fade into a single banner
         d.rectangle([0, 0, W, self.panel_y - self.k(44) if p < 0.5
@@ -2299,6 +2312,10 @@ def _pair(v):
     return (float(v[0]), float(v[1]))
 
 
+def _same_rect(a, b, eps: float = 1e-6) -> bool:
+    return all(abs(x - y) < eps for x, y in zip(a, b))
+
+
 class Piece:
     """One annotated rect, and where it goes when its container comes apart.
 
@@ -2324,6 +2341,18 @@ class Piece:
         # a container that has children says what to call the moment it opens
         self.dive_head = d.get("dive_head", "")
         self.dive_sub = d.get("dive_sub", "")
+        # How the camera frames this piece's children once it opens: "fit"
+        # re-frames to the whole opened group, zooming out as far as a wide
+        # fan needs; "keep" holds the zoom the camera already had and pans to
+        # the group's top, so the pieces stay the size they were and a fan
+        # taller than the view runs off the bottom.
+        self.dive_frame = d.get("dive_frame", "fit")
+        # this piece's own pause once open, in place of `timing.survey`
+        self.survey = d.get("survey")
+        # the rows the camera frames when it is on this piece (the clip's
+        # opening, if `open_on` names it, and its own beats): a tall panel
+        # whose content fills only its top can be shown close, not whole
+        self.view_rows = d.get("view_rows")
 
         if "offset" in d:
             self.off = (float(d["offset"][0]), float(d["offset"][1]))
@@ -2410,6 +2439,23 @@ class ExplodeRenderer(Furniture):
         if not self.pieces:
             raise SystemExit("render.explode.pieces is empty; nothing to take apart")
         self.by_path = {p.path: p for p in self.walk()}
+        # Open on one piece rather than on the whole screen: the path of its
+        # indices down the tree, e.g. [0] for the first top-level piece.
+        self.open_on = tuple(ex["open_on"]) if ex.get("open_on") is not None else None
+        # "fixed": the camera holds the opening framing through every beat,
+        # so what it opened on keeps its size and place while the rest comes
+        # apart round it, and only the outro moves, out to the whole screen
+        self.fixed_camera = ex.get("camera") == "fixed"
+        # how far a piece's siblings fade as it opens (1 = not at all: they
+        # linger, stepping aside only as far as their offsets take them), and
+        # how far whatever is out of focus is darkened during a beat
+        self.aside = float(ex.get("aside", ASIDE))
+        self.dim = float(ex.get("dim", 0.55))
+        # the wireframe drawn round each lifted piece; off, a piece is only
+        # its own pixels
+        self.outline = bool(ex.get("outline", True))
+        if self.open_on is not None and self.open_on not in self.by_path:
+            raise SystemExit(f"render.explode.open_on {list(self.open_on)} names no piece")
 
         self.cap_intro = r.get("intro_caption", ["", ""])
         self.cap_outro = r.get("outro_caption", ["", ""])
@@ -2457,6 +2503,17 @@ class ExplodeRenderer(Furniture):
         return _union(rects)
 
     # -- camera -------------------------------------------------------------
+    def _pan_to(self, cam, closed, box):
+        """`cam`'s size over the opened group `box`: a pan that keeps the zoom.
+
+        Centred across; down, the group's top keeps the margin `cam` left
+        above the piece while it was `closed`, so what does not fit goes off
+        the bottom."""
+        w, h = cam[2] - cam[0], cam[3] - cam[1]
+        cx = (box[0] + box[2]) / 2
+        top = box[1] - (closed[1] - cam[1])
+        return (cx - w / 2, top, cx + w / 2, top + h)
+
     def _frame_rect(self, box, context: float):
         """grow `box` to the viewport's aspect, then leave room around it"""
         x0, y0, x1, y1 = box
@@ -2513,17 +2570,28 @@ class ExplodeRenderer(Furniture):
         survey = self._frame_rect(self.group_box((), open_root), SURVEY_CONTEXT)
 
         def framed(path, levels):
-            return self._frame_rect(self.world(path, levels), CONTEXT)
+            rect = self.world(path, levels)
+            vr = self.by_path[path].view_rows
+            if vr:
+                dy = rect[1] - self.by_path[path].src[1]
+                rect = (rect[0], vr[0] + dy, rect[2], vr[1] + dy)
+            return self._frame_rect(rect, CONTEXT)
 
         def dive_framed(path, levels):
             return self._frame_rect(self.group_box(path, levels), CONTEXT)
 
-        seg("intro", T["intro"], whole, whole,
+        # Where the clip opens: on the whole screen, or close on `open_on`,
+        # the camera riding with that piece as the screen comes apart round it.
+        first, opened = whole, survey
+        if self.open_on is not None:
+            first = framed(self.open_on, {})
+            opened = framed(self.open_on, open_root)
+        seg("intro", T["intro"], first, first,
             head=self.cap_intro[0], sub=self.cap_intro[1])
-        seg("explode", T["explode"], whole, survey,
+        seg("explode", T["explode"], first, opened,
             head=self.cap_survey[0], sub=self.cap_survey[1],
             lv0={}, lv1=open_root)
-        seg("survey", T["survey"], survey, survey,
+        seg("survey", T["survey"], opened, opened,
             head=self.cap_survey[0], sub=self.cap_survey[1], lv0=open_root)
 
         def walk(pieces, path, enter_cam):
@@ -2533,20 +2601,25 @@ class ExplodeRenderer(Furniture):
                     continue          # drawn, and labelled, but not dwelt on
                 cp, lv = p.path, self._levels(path)
                 cam = framed(cp, lv)
-                seg("move", T["move"], enter_cam, cam,
-                    focus=cp, head=p.head, sub=p.sub, lv0=lv)
+                if not _same_rect(enter_cam, cam):     # already there: no move
+                    seg("move", T["move"], enter_cam, cam,
+                        focus=cp, head=p.head, sub=p.sub, lv0=lv)
                 seg("hold", T["hold"], cam, cam,
                     focus=cp, head=p.head, sub=p.sub, lv0=lv)
                 enter_cam = cam
                 if p.children:
                     lv_in = self._levels(cp)     # ... and now this piece's own
                     inner = dive_framed(cp, lv_in)
+                    if p.dive_frame == "keep":
+                        inner = self._pan_to(cam, self.world(cp, lv),
+                                             self.group_box(cp, lv_in))
                     dh = p.dive_head or p.head
                     ds = p.dive_sub or p.sub
                     seg("dive", T["dive"], cam, inner, focus=cp,
                         head=dh, sub=ds,
                         lv0=self._levels(cp, 0.0), lv1=lv_in)
-                    seg("survey", T["survey"], inner, inner, focus=cp,
+                    seg("survey", T["survey"] if p.survey is None else p.survey,
+                        inner, inner, focus=cp,
                         head=dh, sub=ds, lv0=lv_in)
                     walk(p.children, cp, inner)
                     seg("rise", T["rise"], inner, cam, focus=cp,
@@ -2554,7 +2627,7 @@ class ExplodeRenderer(Furniture):
                         lv0=lv_in, lv1=self._levels(cp, 0.0))
                     enter_cam = cam
 
-        walk(self.pieces, (), survey)
+        walk(self.pieces, (), opened)
         seg("regroup", T["regroup"], segs[-1]["cam1"], survey,
             head=self.cap_survey[0], sub=self.cap_survey[1], lv0=open_root)
         seg("implode", T["implode"], survey, whole,
@@ -2562,6 +2635,22 @@ class ExplodeRenderer(Furniture):
             lv0=open_root, lv1={})
         seg("outro", T["outro"], whole, whole,
             head=self.cap_outro[0], sub=self.cap_outro[1])
+        if self.fixed_camera:
+            for sg in segs:
+                sg["cam0"] = sg["cam1"] = first
+            # optionally, in from the whole screen first: the clip opens on
+            # all of it and goes straight in to the framing it then keeps
+            if T.get("zoom_in", 0) > 0:
+                seg("intro", T["zoom_in"], whole, first,
+                    head=self.cap_intro[0], sub=self.cap_intro[1])
+                segs.insert(0, segs.pop())
+            # the one camera move: out to the whole screen, once it is whole
+            # again, then a hold on it
+            outro = segs.pop()
+            seg("outro", T.get("zoom_out", T["outro"]), first, whole,
+                head=outro["head"], sub=outro["sub"])
+            seg("outro", T["outro"], whole, whole,
+                head=outro["head"], sub=outro["sub"])
         return segs
 
     def total(self) -> float:
@@ -2626,7 +2715,7 @@ class ExplodeRenderer(Furniture):
             dest = self._to_canvas(_shift(p.src, poff), cam)
             q = levels.get(p.path, 0.0)
             # a sibling of whatever is being taken apart steps out of the way
-            a = amult * (1.0 - (1.0 - ASIDE) * (opening - q if q < opening else 0.0))
+            a = amult * (1.0 - (1.0 - self.aside) * (opening - q if q < opening else 0.0))
             lit = self._lit(p.path, focus)
             if q > 0.0:
                 # this piece is (or is becoming) a container: what is left of it
@@ -2635,9 +2724,9 @@ class ExplodeRenderer(Furniture):
                 self._draw_group(cv, d, p.children, p.path, levels, cam, poff,
                                  a, focus, labels)
                 continue
-            box = self._paint(cv, p.src, dest, a, 0.55 * (1.0 - lit) * e,
+            box = self._paint(cv, p.src, dest, a, self.dim * (1.0 - lit) * e,
                               p.holes)
-            if box and e > 0.06:
+            if box and e > 0.06 and self.outline:
                 self._outline(d, box, lit, a * e)
             if p.label and e > 0.10:
                 labels.append((p, dest, a * e, lit))

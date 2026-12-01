@@ -622,6 +622,43 @@ def test_draft_sizes(tmp):
     check(w % 2 == 0 and h % 2 == 0, "and is still even")
 
 
+def test_window_chrome_frames_the_capture(tmp):
+    """a window chrome puts the capture under its title bar, and gives the
+    window back its rounded corners after the capture is pasted square"""
+    import chrome_window
+    check("window" in render.CHROMES, "render knows the window chrome")
+    c = chrome_window.make({"style": "window", "title": "xterm"}, (1920, 1080))
+    x, y, w, h = c.viewport()
+    x0, y0, x1, y1 = c.win
+    check(x0 < x and x + w < x1 and y0 + c.bar_h <= y and y + h < y1,
+          f"viewport {c.viewport()} inside the window {c.win}, under its bar")
+    cv = c.frame("", "")
+    check(cv.size == (1920, 1080), "a frame is the whole output")
+    cv.paste((255, 0, 0), (x, y, x + w, y + h))      # a capture, pasted square
+    cv = c.finish(cv)
+    check(cv.getpixel((x + w // 2, y + h // 2)) == (255, 0, 0),
+          "the capture shows through the window")
+    check(cv.getpixel((x0 + 1, y1 - 1)) != (255, 0, 0),
+          "the window's rounded bottom corner is drawn back over it")
+    # A draft is the same picture, smaller.
+    d = chrome_window.make({"style": "window"}, (960, 540))
+    dx, dy, dw, dh = d.viewport()
+    check(abs(dx * 2 - x) <= 2 and abs(dw * 2 - w) <= 4 and abs(dh * 2 - h) <= 4,
+          f"draft viewport {d.viewport()} is half of {c.viewport()}")
+    # A caption fades with its alpha, all the way to nothing.
+    check(ImageChops.difference(c.frame("Head", "sub", alpha=0), c.base).getbbox() is None,
+          "a caption at alpha 0 leaves the frame untouched")
+    check(ImageChops.difference(c.frame("Head", "sub"), c.base).getbbox() is not None,
+          "a caption at full alpha is drawn")
+    # Wallpapers: a flat colour, and an image scaled to cover the frame.
+    flat = chrome_window.wallpaper((64, 36), "#102030")
+    check(flat.getcolors() == [(64 * 36, (16, 32, 48))], "a #rrggbb wallpaper is flat")
+    src = os.path.join(tmp, "wall.png")
+    Image.new("RGB", (10, 10), (1, 2, 3)).save(src)
+    check(chrome_window.wallpaper((64, 36), src).size == (64, 36),
+          "an image wallpaper covers the frame")
+
+
 def test_xwd_roundtrip(tmp):
     """our reader agrees with ImageMagick, where both are available"""
     if not shutil.which("xwd") or not shutil.which("Xvfb"):
@@ -926,6 +963,154 @@ def test_explode_lifts_a_named_rect_and_leaves_ground(tmp):
     check(end.getpixel((10, 30)) == bg, "once open its old place is ground, not a ghost")
     check(end.getpixel((10, 30 + 5 * r.RH)) == red, "and the piece is five rows down")
     check(end.getpixel((10, 300)) == blue, "the rest of the screen is untouched")
+
+
+def test_an_explode_dive_can_keep_its_zoom(tmp):
+    """a fanned list opened with `dive_frame: keep` is not drawn any smaller.
+
+    A dive frames the whole opened group, so a fan that makes it taller pulls
+    the camera back and every row in it draws narrower -- full-width rows read
+    as rows shrinking as they come apart. `keep` holds the zoom and pans to
+    the group's top instead; the rows that do not fit go off the bottom.
+    """
+    a = banded(os.path.join(tmp, "a.png"), (0, 0, 200), (200, 0, 0),
+               (0, 20, 89, 39))
+    rows = [{"rows": [i, i + 1], "cols": [0, 30], "label": ""} for i in range(2, 18)]
+
+    def dive_widths(frame):
+        pieces = [{"rows": [2, 18], "cols": [0, 30], "label": "", "head": " ",
+                   "stagger": [0, 0.8], "pieces": rows, **frame}]
+        spec = spec_for(tmp, header_height=0, caption_height=0,
+                        explode={"pieces": pieces})
+        r = render.make(spec, {"solo": a}, os.path.join(tmp, "f"))
+        d = next(s for s in r.timeline if s["kind"] == "dive")
+        return d["cam0"][2] - d["cam0"][0], d["cam1"][2] - d["cam1"][0], d, r
+
+    w0, w1, _, _ = dive_widths({})
+    check(w1 > w0 * 1.2, f"by default the dive pulls back to fit the fan ({w0:.1f} -> {w1:.1f})")
+    w0, w1, d, r = dive_widths({"dive_frame": "keep"})
+    check(abs(w1 - w0) < 1e-6, f"kept, the zoom does not change ({w0:.1f} -> {w1:.1f})")
+    top = r.group_box((0,), r._levels((0,)))[1]
+    check(d["cam1"][1] < top < d["cam1"][3], "and the opened list's top is in view")
+
+
+def test_an_explode_can_open_close_on_one_piece(tmp):
+    """`open_on` starts the clip on a piece, framed by its `view_rows`.
+
+    A tall panel whose content fills only its top is shown close rather than
+    whole, and the camera rides with it as the screen comes apart -- so the
+    piece's own first beat starts where the camera already is, with no move.
+    """
+    a = banded(os.path.join(tmp, "a.png"), (0, 0, 200), (200, 0, 0),
+               (0, 20, 89, 39))
+    pieces = [{"rows": [0, 20], "cols": [0, 15], "label": "", "head": " ",
+               "offset": [-6, 0], "view_rows": [0, 8]},
+              {"rows": [0, 20], "cols": [15, 60], "label": "", "offset": [8, 0]}]
+
+    def timeline(**ex):
+        spec = spec_for(tmp, header_height=0, caption_height=0,
+                        explode={"pieces": pieces, **ex})
+        return render.make(spec, {"solo": a}, os.path.join(tmp, "f")).timeline
+
+    whole = timeline()
+    close = timeline(open_on=[0])
+    w = lambda c: c[2] - c[0]
+    check(w(close[0]["cam0"]) < w(whole[0]["cam0"]) / 1.5,
+          f"it opens closer than the whole screen ({w(close[0]['cam0']):.1f} < {w(whole[0]['cam0']):.1f})")
+    check(close[0]["cam0"][1] < 8 * 1.0 and close[0]["cam0"][3] < 20,
+          "framed on the view rows, not the piece's whole height")
+    kinds = [s["kind"] for s in close]
+    check("move" not in kinds[:kinds.index("hold")],
+          f"already on the piece, its first beat has no move ({kinds[:3]})")
+
+
+def test_a_fixed_camera_explode_moves_only_at_the_end(tmp):
+    """`camera: fixed` holds the opening framing until the zoom out.
+
+    What the clip opens on keeps its size and place while the rest comes apart
+    round it; the only camera move is the outro's, out to the whole screen.
+    """
+    a = banded(os.path.join(tmp, "a.png"), (0, 0, 200), (200, 0, 0),
+               (0, 20, 89, 39))
+    kids = [{"rows": [i, i + 1], "cols": [0, 15], "label": "", "offset": [0, i * 0.5]}
+            for i in range(2, 8)]
+    pieces = [{"rows": [0, 20], "cols": [0, 15], "label": "", "head": " ",
+               "view_rows": [0, 10], "pieces": kids},
+              {"rows": [0, 20], "cols": [15, 60], "label": "", "offset": [8, 0]}]
+    spec = spec_for(tmp, header_height=0, caption_height=0,
+                    explode={"pieces": pieces, "open_on": [0], "camera": "fixed"})
+    tl = render.make(spec, {"solo": a}, os.path.join(tmp, "f")).timeline
+    first = tl[0]["cam0"]
+    moving = [s["kind"] for s in tl if s["cam0"] != first or s["cam1"] != first]
+    check(moving[:1] == ["outro"], f"only the outro leaves the opening framing ({moving})")
+    w = lambda c: c[2] - c[0]
+    check(w(tl[-1]["cam1"]) > w(first) * 2, "and it ends on the whole screen")
+
+    # with `zoom_in`, it opens on the whole screen and goes straight in
+    spec["render"]["timing"] = {**spec["render"].get("timing", {}), "zoom_in": 0.5}
+    tl = render.make(spec, {"solo": a}, os.path.join(tmp, "f")).timeline
+    check(w(tl[0]["cam0"]) > w(first) * 2 and tl[0]["cam1"] == first,
+          "zoom_in opens on the whole screen and ends on the fixed framing")
+    check(all(sg["cam0"] == sg["cam1"] == first for sg in tl[1:-2]),
+          "and from there the camera holds until the outro")
+
+
+def test_an_explode_can_let_siblings_linger(tmp):
+    """`aside: 1` keeps a piece's siblings at full strength as it opens.
+
+    By default they fade almost away, which reads as the rest of the screen
+    leaving; a clip that keeps one camera wants them to stay and only step
+    aside as far as their offsets take them.
+    """
+    a = banded(os.path.join(tmp, "a.png"), (0, 0, 200), (200, 0, 0),
+               (0, 20, 89, 39))
+    kids = [{"rows": [i, i + 1], "cols": [0, 15], "label": "", "offset": [0, i * 0.5]}
+            for i in range(2, 8)]
+    pieces = [{"rows": [0, 20], "cols": [0, 15], "label": "", "head": " ", "pieces": kids},
+              {"rows": [0, 20], "cols": [15, 60], "label": "", "offset": [1, 0]}]
+
+    def sibling_at_dive_end(**ex):
+        spec = spec_for(tmp, header_height=0, caption_height=0,
+                        explode={"pieces": pieces, "open_on": [0], "camera": "fixed", **ex})
+        r = render.make(spec, {"solo": a}, os.path.join(tmp, "f"))
+        acc = 0.0
+        for sg in r.timeline:
+            acc += sg["dur"]
+            if sg["kind"] == "dive":
+                break
+        im = r.frame(int(acc * r.fps) - 1)
+        # the sibling's blue ground, a little right of the opened piece
+        return im.getpixel((int(im.width * 0.97), im.height // 2))
+
+    faded = sibling_at_dive_end()
+    kept = sibling_at_dive_end(aside=1.0, dim=0.0)
+    check(kept[2] > faded[2] + 60, f"kept, the sibling is still there ({kept} vs {faded})")
+
+
+def test_an_explode_can_draw_no_outlines(tmp):
+    """`outline: false` lifts a piece without the wireframe round it."""
+    a = banded(os.path.join(tmp, "a.png"), (0, 0, 200), (0, 0, 200),
+               (0, 0, 1, 1))
+    pieces = [{"rows": [5, 10], "cols": [10, 30], "label": "", "offset": [0, 4]}]
+
+    def outline_pixels(**ex):
+        spec = spec_for(tmp, header_height=0, caption_height=0,
+                        explode={"pieces": pieces, "dim": 0.0, **ex})
+        r = render.make(spec, {"solo": a}, os.path.join(tmp, "f"))
+        acc = 0.0
+        for sg in r.timeline:
+            acc += sg["dur"]
+            if sg["kind"] == "explode":
+                break
+        return r.frame(int(acc * r.fps) - 1).convert("RGB")
+
+    on, off = outline_pixels(), outline_pixels(outline=False)
+    diff = ImageChops.difference(on, off).convert("L").point(lambda v: 255 if v > 30 else 0)
+    box = diff.getbbox()
+    check(box is not None, "the outline is drawn by default and not with outline off")
+    # what differs is a frame round the lifted piece, not the piece itself
+    inside = diff.crop((box[0] + 4, box[1] + 4, box[2] - 4, box[3] - 4)).getbbox() if box else None
+    check(inside is None, f"and it is only the outline that differs ({box}, {inside})")
 
 
 def test_explode_dims_what_it_did_not_lift(tmp):

@@ -391,9 +391,34 @@ capture is composited into its document area as an embedded object, and each
 beat's `head` and `sub` are set inside that document. The storyboard does not
 change — intro, zoom, one beat per annotation, outro — only where the words go.
 
+There are two styles. `window` is a terminal window as a careful screen
+recording would show it: a title bar with its three buttons and a title,
+rounded corners, a drop shadow, and a colourful wallpaper behind, with each
+beat's `head` and `sub` set under the window. It says "a real program, in a
+real terminal" before the viewer reads a word.
+
 ```jsonc
 "chrome": {
-  "style": "word6",                        // the only one so far
+  "style": "window",
+  "title": "xterm",               // the window's title (default: render.title)
+  "wallpaper": "aurora",          // generated; or "#rrggbb", or an image path
+  "shadow": true,                 // or {"blur": 34, "offset": 26, "opacity": 0.85}
+  "buttons": "mac"                // or "none"
+}
+```
+
+`margin`, `caption_height`, `bar_height`, `radius`, `head_size` and `sub_size`
+set its proportions, in pixels of a 1920-wide frame (they scale with
+`render.size`, so a draft is the same picture, smaller), and `fill` is the
+window's content colour while the capture grows into it. The viewport is the
+window's content area, so match the capture's geometry to its aspect, or the
+camera crops the screen to fit it.
+
+`word6` makes a joke of the frame instead:
+
+```jsonc
+"chrome": {
+  "style": "word6",
   "assets": "~/Documents/fresh-clip-assets",
   "scale": 3,                              // must divide render.size
   "headline_height": 38,
@@ -490,7 +515,7 @@ the dimmed bands, the captions, the outro — is identical.
     "fps": 60,
     "rows": 50, "cols": 64,           // must match capture geometry
     "title": "app - feature",
-    "chrome": {"style": "word6", "assets": "~/assets"},  // optional; see below
+    "chrome": {"style": "window", "title": "xterm"},  // optional; or "word6"; see above
     "labels": {"before": "BEFORE", "after": "AFTER", "solo": "NEW"},
     "note_size": 54,                          // the callout text, in px
     "cursor": {"size": 1.25},                 // the drawn pointer; false to hide
@@ -1066,8 +1091,54 @@ list.
 same-shaped rows apart radially just piles them up along one axis, whereas
 dealing each one a little further along than the last opens them into a fan.
 
+A fan also makes its group taller, and a dive frames the whole opened group,
+so the camera pulls back to fit it and every piece in it draws smaller — a list
+of full-width rows reads as rows growing narrower as they come apart. Give the
+piece `"dive_frame": "keep"` and its dive keeps the zoom the camera already had
+instead, panning to the group's top: the rows stay the width they were, and a
+fan taller than the view runs off the bottom.
+
+```jsonc
+{"rows": [4, 22], "cols": [0, 38], "stagger": [0, 0.8],
+ "dive_frame": "keep",           // pan, don't pull back
+ "survey": 1.4,                  // this piece's own pause once open
+ "pieces": [ ... ]}
+```
+
+`render.explode.open_on` opens the clip close on one piece instead of on the
+whole screen — the path of its indices down the tree, `[0]` for the first — and
+the camera rides with it as the screen comes apart round it. A piece's
+`view_rows` limits what the camera frames when it is on that piece, so a tall
+panel whose content fills only its top can be shown close rather than whole:
+
+```jsonc
+"explode": {"open_on": [0], "pieces": [
+  {"rows": [0, 36], "cols": [0, 39], "view_rows": [0, 23], ...}]}
+```
+
+With `"camera": "fixed"` beside `open_on`, the camera holds that opening
+framing through every beat: the piece keeps its size and place while the rest
+of the screen comes apart round it, and the clip's one camera move is at the
+end, out to the whole screen (`zoom_out`, then the `outro` hold). A `zoom_in`
+timing opens the clip on the whole screen instead and goes straight in to that
+framing first. Offsets have
+to keep what matters inside the frame, so deal a list's rows downward from its
+top (an `offset` of `[0, i * gap]` each) rather than fanning them round its
+middle.
+
+When a piece opens its siblings fade nearly away (`aside`, default `0.09`),
+and during a beat whatever is out of focus is darkened (`dim`, default
+`0.55`). With a fixed camera that reads as the rest of the screen leaving;
+`"aside": 1` keeps them at full strength, so they linger and only step aside
+as far as their offsets take them, and a lower `dim` keeps the focus light.
+
+`"outline": false` lifts the pieces without the wireframe drawn round each
+one, so a piece is only its own pixels.
+
 Timings are `intro`, `explode`, `survey`, `move`, `hold`, `dive`, `rise`,
-`regroup`, `implode`, `outro`. Set any to `0` to drop that beat.
+`regroup`, `implode`, `outro`. Set any to `0` to drop that beat; a piece's own
+`survey` overrides the global one for the pause after it opens, so a clip can
+run without pauses and still stop where it means to.
 
 ## Where the rects come from
 
