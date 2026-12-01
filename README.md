@@ -391,9 +391,34 @@ capture is composited into its document area as an embedded object, and each
 beat's `head` and `sub` are set inside that document. The storyboard does not
 change — intro, zoom, one beat per annotation, outro — only where the words go.
 
+There are two styles. `window` is a terminal window as a careful screen
+recording would show it: a title bar with its three buttons and a title,
+rounded corners, a drop shadow, and a colourful wallpaper behind, with each
+beat's `head` and `sub` set under the window. It says "a real program, in a
+real terminal" before the viewer reads a word.
+
 ```jsonc
 "chrome": {
-  "style": "word6",                        // the only one so far
+  "style": "window",
+  "title": "xterm",               // the window's title (default: render.title)
+  "wallpaper": "aurora",          // generated; or "#rrggbb", or an image path
+  "shadow": true,                 // or {"blur": 34, "offset": 26, "opacity": 0.85}
+  "buttons": "mac"                // or "none"
+}
+```
+
+`margin`, `caption_height`, `bar_height`, `radius`, `head_size` and `sub_size`
+set its proportions, in pixels of a 1920-wide frame (they scale with
+`render.size`, so a draft is the same picture, smaller), and `fill` is the
+window's content colour while the capture grows into it. The viewport is the
+window's content area, so match the capture's geometry to its aspect, or the
+camera crops the screen to fit it.
+
+`word6` makes a joke of the frame instead:
+
+```jsonc
+"chrome": {
+  "style": "word6",
   "assets": "~/Documents/fresh-clip-assets",
   "scale": 3,                              // must divide render.size
   "headline_height": 38,
@@ -490,7 +515,7 @@ the dimmed bands, the captions, the outro — is identical.
     "fps": 60,
     "rows": 50, "cols": 64,           // must match capture geometry
     "title": "app - feature",
-    "chrome": {"style": "word6", "assets": "~/assets"},  // optional; see below
+    "chrome": {"style": "window", "title": "xterm"},  // optional; or "word6"; see above
     "labels": {"before": "BEFORE", "after": "AFTER", "solo": "NEW"},
     "note_size": 54,                          // the callout text, in px
     "cursor": {"size": 1.25},                 // the drawn pointer; false to hide

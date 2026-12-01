@@ -15,11 +15,12 @@ From there both are the same:
     pan     travel between annotations, captions cross-fading
     outro   the dim releases and the end caption appears
 
-A solo clip may also name a `render.chrome`: a period application window that
+A solo clip may also name a `render.chrome`: an application window that
 wraps the viewport and hosts the captions, in place of the header band and the
 caption bar. The storyboard is unchanged — intro, zoom, one beat per
 annotation, outro — but the capture is composited into the window's document
-area, and the beat's head and sub are set inside it. See `chrome_word6`.
+area, and the beat's head and sub are set inside it. See `chrome_window`
+and `chrome_word6`.
 
 The third, `explode`, is a different storyboard on one capture: the screen is
 taken apart into the rects a set of annotated pieces name, and the camera
@@ -39,7 +40,13 @@ import math
 import os
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
+import chrome_window
 import chrome_word6
+
+# `render.chrome.style` -> the module that builds it. Each provides
+# `make(cfg, size, title)`; the chrome it returns has `viewport()`, `fill` and
+# `frame(head, sub, alpha, ...)`, and may have `finish(frame)`.
+CHROMES = {"word6": chrome_word6, "window": chrome_window}
 
 def _font(*names: str) -> str | None:
     """the first of `names` that this machine actually has.
@@ -489,7 +496,10 @@ class Renderer:
                 raise SystemExit(
                     "render.chrome is for solo clips; a comparison puts two "
                     "captures side by side and a document has room for one")
-            self.chrome = chrome_word6.make(
+            style = r["chrome"].get("style", "word6")
+            if style not in CHROMES:
+                raise SystemExit(f"unknown chrome style {style!r}; have {sorted(CHROMES)}")
+            self.chrome = CHROMES[style].make(
                 r["chrome"], (self.W, self.H), r.get("title", "Untitled"))
             self.vp = self.chrome.viewport()
             self.header_h = self.vp[1]
@@ -1994,7 +2004,10 @@ class Renderer:
             d.rectangle([pos[0], pos[1], pos[0] + cwi - 1, pos[1] + chi - 1],
                         outline=th["panel_border"], width=self.k(2))
         if self.chrome:
-            return cv
+            # The capture went in as a rectangle; a chrome whose window has
+            # rounded corners puts them back over it.
+            finish = getattr(self.chrome, "finish", None)
+            return finish(cv) if finish else cv
 
         # header: intro labels cross-fade into a single banner
         d.rectangle([0, 0, W, self.panel_y - self.k(44) if p < 0.5

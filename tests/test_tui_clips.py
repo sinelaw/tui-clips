@@ -622,6 +622,43 @@ def test_draft_sizes(tmp):
     check(w % 2 == 0 and h % 2 == 0, "and is still even")
 
 
+def test_window_chrome_frames_the_capture(tmp):
+    """a window chrome puts the capture under its title bar, and gives the
+    window back its rounded corners after the capture is pasted square"""
+    import chrome_window
+    check("window" in render.CHROMES, "render knows the window chrome")
+    c = chrome_window.make({"style": "window", "title": "xterm"}, (1920, 1080))
+    x, y, w, h = c.viewport()
+    x0, y0, x1, y1 = c.win
+    check(x0 < x and x + w < x1 and y0 + c.bar_h <= y and y + h < y1,
+          f"viewport {c.viewport()} inside the window {c.win}, under its bar")
+    cv = c.frame("", "")
+    check(cv.size == (1920, 1080), "a frame is the whole output")
+    cv.paste((255, 0, 0), (x, y, x + w, y + h))      # a capture, pasted square
+    cv = c.finish(cv)
+    check(cv.getpixel((x + w // 2, y + h // 2)) == (255, 0, 0),
+          "the capture shows through the window")
+    check(cv.getpixel((x0 + 1, y1 - 1)) != (255, 0, 0),
+          "the window's rounded bottom corner is drawn back over it")
+    # A draft is the same picture, smaller.
+    d = chrome_window.make({"style": "window"}, (960, 540))
+    dx, dy, dw, dh = d.viewport()
+    check(abs(dx * 2 - x) <= 2 and abs(dw * 2 - w) <= 4 and abs(dh * 2 - h) <= 4,
+          f"draft viewport {d.viewport()} is half of {c.viewport()}")
+    # A caption fades with its alpha, all the way to nothing.
+    check(ImageChops.difference(c.frame("Head", "sub", alpha=0), c.base).getbbox() is None,
+          "a caption at alpha 0 leaves the frame untouched")
+    check(ImageChops.difference(c.frame("Head", "sub"), c.base).getbbox() is not None,
+          "a caption at full alpha is drawn")
+    # Wallpapers: a flat colour, and an image scaled to cover the frame.
+    flat = chrome_window.wallpaper((64, 36), "#102030")
+    check(flat.getcolors() == [(64 * 36, (16, 32, 48))], "a #rrggbb wallpaper is flat")
+    src = os.path.join(tmp, "wall.png")
+    Image.new("RGB", (10, 10), (1, 2, 3)).save(src)
+    check(chrome_window.wallpaper((64, 36), src).size == (64, 36),
+          "an image wallpaper covers the frame")
+
+
 def test_xwd_roundtrip(tmp):
     """our reader agrees with ImageMagick, where both are available"""
     if not shutil.which("xwd") or not shutil.which("Xvfb"):
