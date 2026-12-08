@@ -157,6 +157,7 @@ class Canvas:
         self.d.fontmode = "1"  # no anti-aliasing, ever
         if ground:
             self.im.paste(BLACK, mask=pattern_mask(ground, self.W, self.H))
+        self._overlays = []
 
     # ------------------------------------------------------------- units
     def p(self, v) -> int:
@@ -249,6 +250,8 @@ class Canvas:
         self.d.rectangle([cb, y0 + 5, cb + 10, y0 + bar - 5], fill=WHITE, outline=col)
         tw = self.text_width(title, scale)
         mx = (x0 + x1) / 2
+        # Centred, unless that would run over the close box.
+        mx = max(mx, cb + 14 + tw / 2 + 6)
         self.d.rectangle([mx - tw / 2 - 6, y0 + 2, mx + tw / 2 + 6, y0 + bar - 2], fill=WHITE)
         self.text(mx, y0 + bar / 2, title, col, scale, raw=True)
 
@@ -401,9 +404,18 @@ class Canvas:
             bd.rectangle([0, y0, self.W, y1], fill=self.ink(c))
         self.im.paste(bands, mask=letters)
 
+    def headline(self, x, y, s, ink=BLACK, px=5, anchor="mm", bold=True):
+        """Text at its own pixel size, `px` output pixels per font pixel --
+        off the dot grid, like a caption, for the few words that must be
+        bigger than the grid allows (a closing line, a title)."""
+        self._overlays.append((x, y, s, self.ink(ink), px, anchor, bold))
+
     # ------------------------------------------------------------- output
     def image(self) -> Image.Image:
-        return self.im.resize((self.width, self.height), Image.NEAREST)
+        im = self.im.resize((self.width, self.height), Image.NEAREST)
+        for x, y, s, ink, px, anchor, bold in self._overlays:
+            draw_text(im, x, y, s, px, ink, anchor, bold)
+        return im
 
     def save(self, path, caption_lines=None, **caption_opts):
         im = self.image()
@@ -411,6 +423,18 @@ class Canvas:
             caption(im, caption_lines, **caption_opts)
         im.save(path)
         return path
+
+
+def draw_text(im: Image.Image, x, y, s, px=5, ink=BLACK, anchor="mm", bold=True):
+    """Bitmap text straight onto an output-size image, `px` pixels per font
+    pixel, no anti-aliasing. Returns its width in output pixels."""
+    d = ImageDraw.Draw(im)
+    d.fontmode = "1"
+    f = _font(FONT_PATH or font(1).path, CELL * px)
+    d.text((x, y), s, font=f, fill=ink, anchor=anchor)
+    if bold:
+        d.text((x + px, y), s, font=f, fill=ink, anchor=anchor)
+    return d.textlength(s, font=f) + (px if bold else 0)
 
 
 def caption_box(width, height, lines, px=5, margin=32, bottom=88, lead=12, pad=36):
@@ -446,9 +470,7 @@ def caption(im: Image.Image, lines, px=5, margin=32, bottom=88, lead=12, pad=36,
     for k, ln in enumerate(lines):
         cy = y0 + pad + lh * k + CELL * px / 2
         cx = (x0 + x1) / 2
-        tw = d.textlength(ln, font=f)
-        if tw + 2 * pad > x1 - x0:
+        if d.textlength(ln, font=f) + px + 2 * pad > x1 - x0:
             raise ValueError(f"caption line too wide at px={px}: {ln!r}")
-        d.text((cx, cy), ln, font=f, fill=ink, anchor="mm")
-        d.text((cx + px, cy), ln, font=f, fill=ink, anchor="mm")
+        draw_text(im, cx, cy, ln, px, ink)
     return (x0, y0, x1 + sh, y1 + sh)

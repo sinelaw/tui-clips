@@ -23,9 +23,9 @@ A spec:
       "ground": "desktop",                  // before the first slide and after
                                             // the last: desktop|black|white|#hex
       "caption": {"px": 5, "bottom": 88,    // see onebit.caption
-                  "in": "flash"},           // "flash": pops in after the
-                                            // transition, XOR-flashed;
-                                            // "with": travels with the slide
+                  "in": "with"},            // "with": travels with the slide;
+                                            // "flash": pops in after the
+                                            // transition, XOR-flashed
       "open":  {"transition": "iris_open", "seconds": 0.7},
       "slides": [
         {"image": "s1.png", "hold": 4.5,
@@ -33,12 +33,16 @@ A spec:
         {"image": "s2.png", "hold": 4,
          "in": {"transition": "dissolve", "seconds": 0.8}},
         {"image": "s3.png", "hold": 4,
-         "in": {"transition": "push", "direction": "up", "seconds": 0.6,
-                "flash": 2}}
+         "in": {"transition": "push", "direction": "up", "seconds": 0.6},
+         "blink": {"after": 1.0, "times": 3, "on": 4, "off": 4}}
       ],
       "close": {"transition": "iris_close", "seconds": 0.7, "hold": 0.5},
       "encode": {"crf": 16, "preset": "slow"}
     }
+
+`blink` alternates the settled slide with its own negative -- `times`
+rounds of `on` inverted frames and `off` plain ones, starting `after`
+seconds into the hold, and taken out of the hold rather than added to it.
 
 Image paths are relative to the build's output directory when there is a
 `build`, else to the spec. Transitions are listed in lib/onebit_transitions.py.
@@ -124,7 +128,7 @@ def build_slides(spec, spec_path, outdir, scale=1):
 
 def timeline(spec, slides, ground, fps, dot, step):
     """Yield (image, count) runs: every output frame of the deck, in order."""
-    cap_in = spec.get("caption", {}).get("in", "flash")
+    cap_in = spec.get("caption", {}).get("in", "with")
     flash_caption = cap_in == "flash"
 
     def t_frames(a, b, cfg):
@@ -147,7 +151,20 @@ def timeline(spec, slides, ground, fps, dot, step):
             nflash = s.get("caption_flash", 2)
             yield tr.invert(full, box), nflash
             hold -= nflash
-        yield full, max(1, hold)
+        bl = s.get("blink")
+        if bl:
+            lead = min(hold, round(bl.get("after", 1.0) * fps))
+            if lead:
+                yield full, lead
+            hold -= lead
+            neg = tr.invert(full)
+            for _ in range(bl.get("times", 3)):
+                on, off = bl.get("on", 4), bl.get("off", 4)
+                yield neg, on
+                yield full, off
+                hold -= on + off
+        if hold > 0:
+            yield full, hold
         prev = full
     close = spec.get("close")
     if close:

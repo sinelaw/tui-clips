@@ -1312,7 +1312,8 @@ def test_tui_slides_renders_a_deck(tmp):
             "open": {"transition": "iris_open", "seconds": 0.5},
             "slides": [{"image": "s1.png", "hold": 1, "caption": ["hi"]},
                        {"image": "s2.png", "hold": 1,
-                        "in": {"transition": "blinds", "seconds": 0.5, "flash": 1}}],
+                        "in": {"transition": "blinds", "seconds": 0.5, "flash": 1},
+                        "blink": {"after": 0.2, "times": 2, "on": 2, "off": 1}}],
             "close": {"transition": "barn_close", "seconds": 0.5, "hold": 0.2}}
     sp = os.path.join(tmp, "deck.json")
     with open(sp, "w") as f:
@@ -1325,8 +1326,16 @@ def test_tui_slides_renders_a_deck(tmp):
     n = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0",
                         "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", mp4],
                        capture_output=True, text=True).stdout.strip()
-    # open 5 + hold 10 + blinds 5 + flash 1 + hold 10 + close 5 + 2
+    # open 5 + hold 10 + blinds 5 + flash 1 + hold 10 + close 5 + 2: the
+    # blink is taken out of its hold, not added to it
     check(n == "38", f"deck has {n} frames, wanted 38")
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", mp4, "-vf", "crop=20:20:110:20",
+                          "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+                         capture_output=True).stdout
+    ys = [sum(raw[k:k + 400]) / 400 for k in range(0, len(raw), 400)]
+    # slide 2 is light grey; its blink shows the negative (dark) twice
+    neg = [i for i, y in enumerate(ys) if 21 <= i < 31 and y < 128]
+    check(len(neg) == 4, f"blink showed {len(neg)} negative frames, wanted 4: {ys[21:31]}")
 
 
 def main():

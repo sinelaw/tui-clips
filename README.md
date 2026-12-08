@@ -102,7 +102,13 @@ A deck is two files. A **slides script** draws each slide with
 [`lib/onebit.py`](lib/onebit.py) — `window`, `button`, `panel`, `arrow`,
 `elbow`, `ants`, `tag`, `label`, `icon`, `wordmark` — in output-pixel
 coordinates that are snapped to a grid of dots (2×2 pixels by default) and
-scaled up with nearest neighbour, so every edge stays hard. A **deck spec**
+scaled up with nearest neighbour, so every edge stays hard. For a vertical
+video watched in a phone's timeline, use 3px dots (`Canvas(dot=3)` and
+`"dot": 3` in the spec): diagram text is then 48px tall, which is about the
+smallest that still reads at feed size, and it leaves room for roughly 40
+characters across the frame — so plan fewer, larger boxes. `headline()`
+sets the few words bigger than that (a closing line) at their own pixel
+size, the way captions are. A **deck spec**
 says how long each slide holds, what its caption says, and how it arrives.
 Like a clip spec, the slides belong with their subject; the example here has
 placeholder content to copy from.
@@ -120,15 +126,17 @@ Captions come from the spec, not the slide, so words change without
 redrawing. They are set in an alert box at their own pixel size
 (`caption.px`, 5 output pixels per font pixel by default: 24 characters to a
 1080-wide line), and a line that will not fit is an error rather than a
-clipped word. With `"in": "flash"` a caption pops in after its slide's
-transition with a one-frame XOR flash.
+clipped word. By default a caption travels with its slide; with
+`"in": "flash"` it pops in after the transition with a one-frame XOR flash.
 
 Transitions are masks on the dot grid, stepped rather than eased (`step`
 frames per update; 2 at 30 fps is the 15 updates a second the hardware
 managed): `iris_open` and `iris_close` (with the Finder's zoom rectangles),
 `dissolve` (ordered 4×4 Bayer passes through a 50% checkerboard), `blinds`,
 `barn_open`, `barn_close`, `wipe`, `push` (scrolls both slides by whole dots)
-and `cut`. Any of them takes `"flash": N` for N inverted frames on arrival.
+and `cut`. Any of them takes `"flash": N` for N inverted frames on arrival. A slide's
+`blink` alternates it with its own negative a few times once it has settled
+— a closing card's sign-off.
 The spec format is in the docstring of [`bin/tui-slides`](bin/tui-slides).
 
 ## What a screenshot is for
