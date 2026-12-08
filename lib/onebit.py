@@ -51,8 +51,15 @@ RED = (221, 8, 6)
 MAGENTA = (242, 8, 132)
 YELLOW = (252, 243, 5)
 
-# 8x8 fills, 1 = ink. The names say what they look like.
+# Tiled fills, 1 = ink (8x8, or 16x16 for the sparsest). The names say what
+# they look like.
 PATTERNS = {
+    # Grounds, sparsest first. A dense ground reads as flat grey (and
+    # shimmers) once a phone shrinks the video to a thumbnail; `sparse`
+    # stays a scatter of points at any size.
+    "sparse": ["1" + "0" * 15] + ["0" * 16] * 7 + ["0" * 8 + "1" + "0" * 7] + ["0" * 16] * 7,
+    "dots6": ["10000000", "00000000", "00000000", "00000000",
+              "00001000", "00000000", "00000000", "00000000"],
     "dots12": ["10000000", "00000000", "00001000", "00000000"] * 2,
     "dots25": ["10001000", "00000000", "00100010", "00000000"] * 2,
     "gray50": ["10101010", "01010101"] * 4,
@@ -123,17 +130,18 @@ def pattern_mask(name: str, w: int, h: int) -> Image.Image:
     key = (name, w, h)
     if key not in _PAT:
         rows = PATTERNS[name]
-        tile = Image.new("L", (8, 8), 0)
-        tile.putdata([255 if rows[y][x] == "1" else 0 for y in range(8) for x in range(8)])
+        th, tw = len(rows), len(rows[0])
+        tile = Image.new("L", (tw, th), 0)
+        tile.putdata([255 if rows[y][x] == "1" else 0 for y in range(th) for x in range(tw)])
         m = Image.new("L", (w, h), 0)
-        for y in range(0, h, 8):
-            for x in range(0, w, 8):
+        for y in range(0, h, th):
+            for x in range(0, w, tw):
                 m.paste(tile, (x, y))
         _PAT[key] = m
     return _PAT[key]
 
 
-def desktop(width: int, height: int, dot: int = 2, pattern: str = "dots12",
+def desktop(width: int, height: int, dot: int = 2, pattern: str = "sparse",
             ink=BLACK, paper=WHITE) -> Image.Image:
     """The bare desktop: paper with a stipple, at output size."""
     w, h = width // dot, height // dot
@@ -146,7 +154,7 @@ class Canvas:
     """One slide. Coordinates are output pixels; drawing happens on dots."""
 
     def __init__(self, width: int = 1080, height: int = 1920, dot: int = 2,
-                 color: float = 0.0, ground: str | None = "dots12", paper=WHITE):
+                 color: float = 0.0, ground: str | None = "sparse", paper=WHITE):
         if width % dot or height % dot:
             raise ValueError(f"{width}x{height} is not a whole number of {dot}px dots")
         self.width, self.height, self.dot = width, height, dot

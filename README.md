@@ -108,7 +108,9 @@ video watched in a phone's timeline, use 3px dots (`Canvas(dot=3)` and
 smallest that still reads at feed size, and it leaves room for roughly 40
 characters across the frame — so plan fewer, larger boxes. `headline()`
 sets the few words bigger than that (a closing line) at their own pixel
-size, the way captions are. A **deck spec**
+size, the way captions are. The desktop behind the windows defaults to the
+`sparse` stipple for the same reason: a denser one reads as a flat grey
+smear once the video is a thumbnail. A **deck spec**
 says how long each slide holds, what its caption says, and how it arrives.
 Like a clip spec, the slides belong with their subject; the example here has
 placeholder content to copy from.

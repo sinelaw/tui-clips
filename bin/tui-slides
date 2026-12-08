@@ -22,6 +22,8 @@ A spec:
       "step": 2,                            // frames per transition update
       "ground": "desktop",                  // before the first slide and after
                                             // the last: desktop|black|white|#hex
+      "ground_pattern": "sparse",           // the desktop's stipple; match the
+                                            // slides' Canvas(ground=...)
       "caption": {"px": 5, "bottom": 88,    // see onebit.caption
                   "in": "with"},            // "with": travels with the slide;
                                             // "flash": pops in after the
@@ -86,7 +88,7 @@ def load_spec(path):
 def ground_image(spec, size, dot):
     g = spec.get("ground", "desktop")
     if g == "desktop":
-        return onebit.desktop(size[0], size[1], dot)
+        return onebit.desktop(size[0], size[1], dot, spec.get("ground_pattern", "sparse"))
     col = {"black": onebit.BLACK, "white": onebit.WHITE}.get(g) or onebit.parse_color(g)
     return Image.new("RGB", size, col)
 
