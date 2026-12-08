@@ -103,10 +103,12 @@ A deck is two files. A **slides script** draws each slide with
 `elbow`, `ants`, `tag`, `label`, `icon`, `wordmark` — in output-pixel
 coordinates that are snapped to a grid of dots (2×2 pixels by default) and
 scaled up with nearest neighbour, so every edge stays hard. For a vertical
-video watched in a phone's timeline, use 3px dots (`Canvas(dot=3)` and
-`"dot": 3` in the spec): diagram text is then 48px tall, which is about the
-smallest that still reads at feed size, and it leaves room for roughly 40
-characters across the frame — so plan fewer, larger boxes. `headline()`
+video watched in a phone's timeline, use 4px dots (`Canvas(dot=4)` and
+`"dot": 4` in the spec) and `"caption": {"px": 6}`: diagram text is then
+64px tall and captions 96px, which is what still reads once the feed
+shrinks the video. 48px text did not. That leaves room for about 30
+characters across a diagram and 18 a caption line, so shorten labels
+("LSP", not "language servers") and plan few, large boxes. `headline()`
 sets the few words bigger than that (a closing line) at their own pixel
 size, the way captions are. The desktop behind the windows defaults to the
 `sparse` stipple for the same reason: a denser one reads as a flat grey
