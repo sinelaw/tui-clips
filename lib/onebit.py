@@ -456,17 +456,22 @@ def draw_text(im: Image.Image, x, y, s, px=5, ink=BLACK, anchor="mm", bold=True,
     pixel, no anti-aliasing. Returns its width in output pixels.
 
     `weight` is the period's way of making type heavier -- strike the same
-    glyphs again, offset by whole font pixels: 1 regular, 2 bold (one to the
-    right), 3 heavy (bold, struck again one font pixel down, which thickens
-    every stroke without running letters together). `bold` is 2 or 1."""
-    w = weight if weight is not None else (2 if bold else 1)
+    glyphs again, offset: 1 regular, 2 bold (struck again one font pixel to
+    the right), 3 heavy (bold, struck again one font pixel down, which
+    thickens every stroke without running letters together). Weights in
+    between offset by part of a font pixel -- 1.5 is half a pixel to the
+    right -- for a step too small for the font's own grid, such as a
+    pulse that should be felt more than seen. `bold` is 2 or 1."""
+    w = max(1.0, min(3.0, weight if weight is not None else (2 if bold else 1)))
     d = ImageDraw.Draw(im)
     d.fontmode = "1"
     f = _font(FONT_PATH or font(1).path, CELL * px)
-    offs = [(0, 0)] + ([(px, 0)] if w >= 2 else []) + ([(0, px), (px, px)] if w >= 3 else [])
+    hx = round(min(w - 1, 1) * px)
+    vy = round(max(0.0, min(w - 2, 1)) * px)
+    offs = [(0, 0)] + ([(hx, 0)] if hx else []) + ([(0, vy), (hx, vy)] if vy else [])
     for dx, dy in offs:
         d.text((x + dx, y + dy), s, font=f, fill=ink, anchor=anchor)
-    return d.textlength(s, font=f) + (px if w >= 2 else 0)
+    return d.textlength(s, font=f) + hx
 
 
 def caption_box(width, height, lines, px=5, margin=32, bottom=88, lead=12, pad=36):

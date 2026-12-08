@@ -1382,7 +1382,7 @@ def test_tui_slides_caption_emphasis_pulses_through_the_hold(tmp):
     inner = (box[0] + 8, box[1] + 8, box[2] - 8, box[3] - 8)
     ink = [sum(1 for p in f.crop(inner).convert("L").getdata() if p < 128) for f in frames]
     rest = ink[1]
-    heavy = [i for i, n in enumerate(ink) if n > rest * 1.5]
+    heavy = [i for i, n in enumerate(ink) if n > rest * 1.1]
     # hold 20 frames from frame 1 (frame 0 is the cut in): heavy at 2, 7, 12, 17
     want = [i + 1 for a in (2, 7, 12, 17) for i in (a, a + 1)]
     check(heavy == want, f"caption went heavy on frames {heavy}, wanted {want}")
@@ -1403,6 +1403,10 @@ def test_onebit_heavy_type_is_darker_and_no_wider(tmp):
     ink = {w: sum(1 for p in im.getdata() if p == 0) for w, (im, _) in ims.items()}
     check(ink[3] > ink[2] * 1.3, f"heavy is not visibly heavier: {ink}")
     check(ims[3][1] == ims[2][1], "heavy type is wider than bold")
+    im = Image.new("L", (600, 200), 255)
+    ob.draw_text(im, 300, 100, "web client", px=4, ink=0, weight=2.5)
+    half = sum(1 for p in im.getdata() if p == 0)
+    check(ink[2] < half < ink[3], f"2.5 is not between bold and heavy: {ink}, {half}")
 
 
 def _tui_slides():

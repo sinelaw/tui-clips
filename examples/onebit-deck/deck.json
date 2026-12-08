@@ -4,7 +4,7 @@
   "size": [1080, 1920], "fps": 30, "dot": 4, "step": 2,
   "ground": "desktop",
   "caption": {"px": 6, "bottom": 80, "margin": 24, "pad": 40, "in": "with",
-              "emphasis": {"after": 0.3, "frames": 12, "weight": 3,
+              "emphasis": {"after": 0.3, "frames": 12, "weight": 2.5,
                            "every": 1.0}},
   "progress": {"height": 40, "bottom": 12, "margin": 24},
   "open": {"transition": "iris_open", "seconds": 0.7},

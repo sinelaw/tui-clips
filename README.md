@@ -132,15 +132,15 @@ redrawing. They are set in an alert box at their own pixel size
 1080-wide line), and a line that will not fit is an error rather than a
 clipped word. By default a caption travels with its slide; with
 `"in": "flash"` it pops in after the transition with a one-frame XOR flash.
-`"emphasis"` pulses the caption's text from regular to heavy for a few
-frames once the slide has settled, and back — the eye goes to what
-changed, so it goes to the words. Heavy is the period's own trick: the
-glyphs struck again one font pixel right and one down, which thickens
-every stroke without running letters together; regular to heavy doubles
-every stroke, which is what makes the pulse visible at thumbnail size.
-`"every": 1.0` repeats it each second for the whole hold. (Reversing the
-box out, white on black, was tried and dropped: louder, but it reads as
-flicker rather than as emphasis.)
+`"emphasis"` pulses the caption's text a little heavier for a few frames
+once the slide has settled, and back — the eye goes to what changed, so it
+goes to the words. `"every": 1.0` repeats it each second for the whole hold.
+Weight is the period's own trick, the same glyphs struck again with an
+offset: 2 is bold (one font pixel right), 3 heavy (and one down), and the
+default pulse is 2.5, half a font pixel down from bold. That is meant to be
+felt more than seen; regular to heavy was tried and was too loud, and so
+was reversing the box out, white on black, which reads as flicker rather
+than as emphasis.
 
 `window(..., dashed=True)` and `arrow(..., dashed=True)` draw a part that
 is planned rather than built: a dotted frame with no shadow, a broken
