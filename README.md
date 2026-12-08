@@ -80,6 +80,57 @@ captured. Which is what makes the camera free — every frame is drawn at the
 scale it is seen at, so a section can fill the frame as cleanly as the ring
 did, with none of the resampling a zoom into a screenshot pays for.
 
+## Decks: `tui-slides`
+
+Some things have no screen to film and no numbers to plot — an architecture
+change, say, is boxes and arrows. `tui-slides` makes a short vertical video
+from still slides, in the style of a 1984 system manual: 1-bit window chrome
+with striped title bars, MacPaint stipple fills, pixel push buttons, a bitmap
+font with no anti-aliasing anywhere, and transitions a 1-bit frame buffer
+could afford.
+
+```sh
+./bin/tui-slides examples/onebit-deck/deck.json --stills   # captioned PNGs + contact sheet
+./bin/tui-slides examples/onebit-deck/deck.json --draft    # ~2s
+./bin/tui-slides examples/onebit-deck/deck.json            # out/onebit-deck.mp4
+```
+
+Needs `ffmpeg` and GNU Unifont (`apt install fonts-unifont`, or point
+`ONEBIT_FONT` at its `.otf`).
+
+A deck is two files. A **slides script** draws each slide with
+[`lib/onebit.py`](lib/onebit.py) — `window`, `button`, `panel`, `arrow`,
+`elbow`, `ants`, `tag`, `label`, `icon`, `wordmark` — in output-pixel
+coordinates that are snapped to a grid of dots (2×2 pixels by default) and
+scaled up with nearest neighbour, so every edge stays hard. A **deck spec**
+says how long each slide holds, what its caption says, and how it arrives.
+Like a clip spec, the slides belong with their subject; the example here has
+placeholder content to copy from.
+
+Two choices are built in, because they are what makes the style read:
+
+- **Shape carries meaning, not colour.** A `button` (rounded, outlined) and a
+  `panel` (square, stippled) stay distinct in pure black and white, so a
+  picture never depends on colour to be understood.
+- **Colour is a dial.** A `Canvas(color=k)` mixes every ink from black toward
+  its hue by `k`. Start a deck at 0 and raise it slide by slide, and the
+  colour fades in without a shape changing.
+
+Captions come from the spec, not the slide, so words change without
+redrawing. They are set in an alert box at their own pixel size
+(`caption.px`, 5 output pixels per font pixel by default: 24 characters to a
+1080-wide line), and a line that will not fit is an error rather than a
+clipped word. With `"in": "flash"` a caption pops in after its slide's
+transition with a one-frame XOR flash.
+
+Transitions are masks on the dot grid, stepped rather than eased (`step`
+frames per update; 2 at 30 fps is the 15 updates a second the hardware
+managed): `iris_open` and `iris_close` (with the Finder's zoom rectangles),
+`dissolve` (ordered 4×4 Bayer passes through a 50% checkerboard), `blinds`,
+`barn_open`, `barn_close`, `wipe`, `push` (scrolls both slides by whole dots)
+and `cut`. Any of them takes `"flash": N` for N inverted frames on arrival.
+The spec format is in the docstring of [`bin/tui-slides`](bin/tui-slides).
+
 ## What a screenshot is for
 
 Three things about filming a terminal were learned by filming one, and none of

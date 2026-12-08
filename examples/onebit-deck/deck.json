@@ -1,0 +1,19 @@
+{
+  "name": "onebit-deck",
+  "build": "slides.py",
+  "size": [1080, 1920], "fps": 30, "dot": 2, "step": 2,
+  "ground": "desktop",
+  "caption": {"px": 5, "bottom": 88, "in": "flash"},
+  "open": {"transition": "iris_open", "seconds": 0.7},
+  "slides": [
+    {"image": "s1.png", "hold": 3.5,
+     "caption": ["Before: drawing and", "storage in one place"]},
+    {"image": "s2.png", "hold": 4.0,
+     "caption": ["Now they meet only", "through typed messages"],
+     "in": {"transition": "dissolve", "seconds": 0.8}},
+    {"image": "s3.png", "hold": 3.0,
+     "in": {"transition": "push", "direction": "up", "seconds": 0.6, "flash": 2}}
+  ],
+  "close": {"transition": "iris_close", "seconds": 0.7, "hold": 0.5},
+  "encode": {"crf": 16, "preset": "slow"}
+}
