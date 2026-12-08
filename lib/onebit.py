@@ -239,14 +239,19 @@ class Canvas:
         self.im.paste(ink, mask=m)
 
     def window(self, x0, y0, x1, y1, title=None, ink=BLACK, shadow=2, bar=20,
-               scale=1, fill=WHITE):
+               scale=1, fill=WHITE, dashed=False):
         """A document window. With no title, a plain framed box (still with
-        its shadow) -- the period's dialog or icon well."""
+        its shadow) -- the period's dialog or icon well. `dashed` draws its
+        frame as dots and drops the shadow: a window that does not exist yet,
+        a planned or optional part."""
+        X0, Y0, X1, Y1 = x0, y0, x1, y1
         x0, y0, x1, y1 = self.p(x0), self.p(y0), self.p(x1), self.p(y1)
         col = self.ink(ink)
-        if shadow:
+        if shadow and not dashed:
             self.d.rectangle([x0 + shadow, y0 + shadow, x1 + shadow, y1 + shadow], fill=BLACK)
-        self.d.rectangle([x0, y0, x1, y1], fill=fill, outline=col)
+        self.d.rectangle([x0, y0, x1, y1], fill=fill, outline=None if dashed else col)
+        if dashed:
+            self.ants(X0, Y0, X1, Y1, ink)
         if title is None:
             return
         bar = max(bar, CELL * scale + 4)
@@ -285,8 +290,9 @@ class Canvas:
         self.d.rectangle([cx - tw / 2 - 4, cy - hh / 2 - 3, cx + tw / 2 + 4, cy + hh / 2 + 2], fill=WHITE)
         self.text(cx, cy, s, col, scale, raw=True)
 
-    def arrow(self, x0, y0, x1, y1, ink=BLACK, both=False, width=2, head=6):
+    def arrow(self, x0, y0, x1, y1, ink=BLACK, both=False, width=2, head=6, dashed=False):
         """A straight arrow, horizontal or vertical, with blocky heads.
+        `dashed` for a connection that is planned rather than built.
 
         Diagonals are refused: a period diagram routes with right angles,
         and so should a slide (use two arrows, or `elbow`)."""
@@ -294,16 +300,28 @@ class Canvas:
         if x0 != x1 and y0 != y1:
             raise ValueError("onebit arrows are horizontal or vertical; use elbow()")
         col = self.ink(ink)
-        self._arrow_dots(x0, y0, x1, y1, col, both, width, head)
+        self._arrow_dots(x0, y0, x1, y1, col, both, width, head, dashed)
 
-    def _arrow_dots(self, x0, y0, x1, y1, col, both, width, head):
+    def _shaft(self, a, b, col, width, dashed):
+        if not dashed:
+            self.d.line([a, b], fill=col, width=width)
+            return
+        (ax, ay), (bx, by) = a, b
+        n = max(abs(bx - ax), abs(by - ay))
+        sx, sy = (bx - ax) / n if n else 0, (by - ay) / n if n else 0
+        for k in range(0, n, 8):
+            e = min(k + 4, n)
+            self.d.line([(ax + sx * k, ay + sy * k), (ax + sx * e, ay + sy * e)],
+                        fill=col, width=width)
+
+    def _arrow_dots(self, x0, y0, x1, y1, col, both, width, head, dashed=False):
         vert = x0 == x1
         s = (1 if (y1 > y0 if vert else x1 > x0) else -1)
         L = int(head * 1.5)
         if vert:
-            self.d.line([(x0, y0 + (L * s if both else 0)), (x0, y1 - L * s)], fill=col, width=width)
+            self._shaft((x0, y0 + (L * s if both else 0)), (x0, y1 - L * s), col, width, dashed)
         else:
-            self.d.line([(x0 + (L * s if both else 0), y0), (x1 - L * s, y0)], fill=col, width=width)
+            self._shaft((x0 + (L * s if both else 0), y0), (x1 - L * s, y0), col, width, dashed)
         tips = [((x1, y1), s)] + ([((x0, y0), -s)] if both else [])
         for (tx, ty), dn in tips:
             if vert:
@@ -433,16 +451,22 @@ class Canvas:
         return path
 
 
-def draw_text(im: Image.Image, x, y, s, px=5, ink=BLACK, anchor="mm", bold=True):
+def draw_text(im: Image.Image, x, y, s, px=5, ink=BLACK, anchor="mm", bold=True, weight=None):
     """Bitmap text straight onto an output-size image, `px` pixels per font
-    pixel, no anti-aliasing. Returns its width in output pixels."""
+    pixel, no anti-aliasing. Returns its width in output pixels.
+
+    `weight` is the period's way of making type heavier -- strike the same
+    glyphs again, offset by whole font pixels: 1 regular, 2 bold (one to the
+    right), 3 heavy (bold, struck again one font pixel down, which thickens
+    every stroke without running letters together). `bold` is 2 or 1."""
+    w = weight if weight is not None else (2 if bold else 1)
     d = ImageDraw.Draw(im)
     d.fontmode = "1"
     f = _font(FONT_PATH or font(1).path, CELL * px)
-    d.text((x, y), s, font=f, fill=ink, anchor=anchor)
-    if bold:
-        d.text((x + px, y), s, font=f, fill=ink, anchor=anchor)
-    return d.textlength(s, font=f) + (px if bold else 0)
+    offs = [(0, 0)] + ([(px, 0)] if w >= 2 else []) + ([(0, px), (px, px)] if w >= 3 else [])
+    for dx, dy in offs:
+        d.text((x + dx, y + dy), s, font=f, fill=ink, anchor=anchor)
+    return d.textlength(s, font=f) + (px if w >= 2 else 0)
 
 
 def caption_box(width, height, lines, px=5, margin=32, bottom=88, lead=12, pad=36):
@@ -455,14 +479,15 @@ def caption_box(width, height, lines, px=5, margin=32, bottom=88, lead=12, pad=3
 
 
 def caption(im: Image.Image, lines, px=5, margin=32, bottom=88, lead=12, pad=36,
-            shadow=None, ink=BLACK):
+            shadow=None, ink=BLACK, weight=2):
     """An alert-style caption box drawn straight onto an output-size image.
 
     It is drawn at its own pixel size `px` (output pixels per font pixel)
     rather than on the slide's dot grid, because the caption is the one
     thing that must be big: at 5px a font pixel, a 1080-wide frame holds 24
     characters a line with room to spare. Double border, solid shadow, bold
-    bitmap text, centred lines. Returns the box drawn.
+    bitmap text, centred lines. `weight` as in `draw_text` (tui-slides
+    draws a heavy copy for a caption's emphasis). Returns the box drawn.
     """
     d = ImageDraw.Draw(im)
     d.fontmode = "1"
@@ -480,5 +505,5 @@ def caption(im: Image.Image, lines, px=5, margin=32, bottom=88, lead=12, pad=36,
         cx = (x0 + x1) / 2
         if d.textlength(ln, font=f) + px + 2 * pad > x1 - x0:
             raise ValueError(f"caption line too wide at px={px}: {ln!r}")
-        draw_text(im, cx, cy, ln, px, ink)
+        draw_text(im, cx, cy, ln, px, ink, weight=weight)
     return (x0, y0, x1 + sh, y1 + sh)

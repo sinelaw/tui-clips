@@ -1360,6 +1360,20 @@ def test_tui_slides_progress_fills_across_each_hold(tmp):
           "bar is not full at the end of the hold")
 
 
+def test_onebit_heavy_type_is_darker_and_no_wider(tmp):
+    ob, _ = _onebit()
+    if ob.FONT_PATH is None:
+        print("  skip: no unifont")
+        return
+    ims = {}
+    for w in (2, 3):
+        im = Image.new("L", (600, 200), 255)
+        ims[w] = (im, ob.draw_text(im, 300, 100, "web client", px=4, ink=0, weight=w))
+    ink = {w: sum(1 for p in im.getdata() if p == 0) for w, (im, _) in ims.items()}
+    check(ink[3] > ink[2] * 1.3, f"heavy is not visibly heavier: {ink}")
+    check(ims[3][1] == ims[2][1], "heavy type is wider than bold")
+
+
 def _tui_slides():
     import importlib.util
     from importlib.machinery import SourceFileLoader

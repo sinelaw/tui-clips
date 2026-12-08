@@ -25,9 +25,12 @@ A spec:
       "ground_pattern": "sparse",           // the desktop's stipple; match the
                                             // slides' Canvas(ground=...)
       "caption": {"px": 5, "bottom": 88,    // see onebit.caption
-                  "in": "with"},            // "with": travels with the slide;
+                  "in": "with",             // "with": travels with the slide;
                                             // "flash": pops in after the
                                             // transition, XOR-flashed
+                  "emphasis": {"after": 0.3,  // once settled, the caption's
+                               "frames": 9,   // text goes heavy for a beat
+                               "weight": 3}}, // and back: a nudge to read it
       "progress": {"height": 24, "bottom": 16},  // optional: a bar along
                                             // the bottom that fills across
                                             // each hold, so the viewer can
@@ -114,23 +117,28 @@ def build_slides(spec, spec_path, outdir, scale=1):
     size = tuple(spec.get("size", [1080, 1920]))
     cap = dict(spec.get("caption", {}))
     cap.pop("in", None)
+    emph = cap.pop("emphasis", None)
     out = []
     for i, s in enumerate(spec["slides"]):
         p = os.path.join(src_dir, s["image"])
         im = Image.open(p).convert("RGB")
         if im.size != size:
             raise SystemExit(f"{p}: {im.size[0]}x{im.size[1]}, the deck is {size[0]}x{size[1]}")
-        full, box = im.copy(), None
+        full, box, heavy = im.copy(), None, None
         lines = s.get("caption")
         if lines:
             if isinstance(lines, str):
                 lines = lines.split("\n")
             box = onebit.caption(full, lines, **cap)
+            if emph:
+                heavy = im.copy()
+                onebit.caption(heavy, lines, **cap, weight=emph.get("weight", 3))
         if scale != 1:
             ns = (size[0] // scale, size[1] // scale)
             im, full = im.resize(ns, Image.NEAREST), full.resize(ns, Image.NEAREST)
+            heavy = heavy and heavy.resize(ns, Image.NEAREST)
             box = box and tuple(v // scale for v in box)
-        out.append((im, full, box))
+        out.append((im, full, box, heavy))
     return out
 
 
@@ -189,7 +197,7 @@ def timeline(spec, slides, ground, fps, dot, step):
     prev = ground
     prev_bar = False
     first = True
-    for (bare, full, box), s in zip(slides, spec["slides"]):
+    for (bare, full, box, heavy), s in zip(slides, spec["slides"]):
         cfg = spec.get("open", {"transition": "cut"}) if first else s.get("in", {"transition": "cut"})
         first = False
         bar = bool(prog) and s.get("progress", True) is not False
@@ -198,24 +206,33 @@ def timeline(spec, slides, ground, fps, dot, step):
             # between two beats that both count down, the bar stays put, empty
             yield (progress_bar(f, 0, prog, dot) if bar and prev_bar else f), 1
         hold = round(s.get("hold", 3) * fps)
-        runs = []
+        # The hold, frame by frame, then run-length encoded: each effect
+        # paints its own span over the plain slide.
+        seq = [full] * hold
+        at = 0
         if flash_caption and box:
             nflash = s.get("caption_flash", 2)
-            runs.append((tr.invert(full, box), nflash))
-            hold -= nflash
+            seq[:nflash] = [tr.invert(full, box)] * min(nflash, hold)
+            at = nflash
+        em = spec.get("caption", {}).get("emphasis")
+        if em and heavy is not None:
+            a = at + round(em.get("after", 0.3) * fps)
+            seq[a:a + em.get("frames", 9)] = [heavy] * len(seq[a:a + em.get("frames", 9)])
         bl = s.get("blink")
         if bl:
-            lead = min(hold, round(bl.get("after", 1.0) * fps))
-            if lead:
-                runs.append((full, lead))
-            hold -= lead
+            k = round(bl.get("after", 1.0) * fps)
             neg = tr.invert(full)
+            on, off = bl.get("on", 4), bl.get("off", 4)
             for _ in range(bl.get("times", 3)):
-                on, off = bl.get("on", 4), bl.get("off", 4)
-                runs += [(neg, on), (full, off)]
-                hold -= on + off
-        if hold > 0:
-            runs.append((full, hold))
+                seq[k:k + on] = [neg] * len(seq[k:k + on])
+                k += on + off
+        runs = []
+        for f in seq:
+            if runs and runs[-1][0] is f:
+                runs[-1][1] += 1
+            else:
+                runs.append([f, 1])
+        runs = [tuple(r) for r in runs]
         yield from (_with_progress(runs, prog, dot) if bar else runs)
         prev, prev_bar = full, bar
     close = spec.get("close")
@@ -273,11 +290,11 @@ def main(argv=None):
     ground = ground_image(spec, size, dot)
 
     if a.stills:
-        for i, (_, full, _) in enumerate(slides, 1):
+        for i, (_, full, _, _) in enumerate(slides, 1):
             full.save(os.path.join(outdir, f"slide-{i}.png"))
         w, h = size[0] * 2 // 5, size[1] * 2 // 5
         sheet = Image.new("RGB", (len(slides) * (w + 10) + 10, h + 20), (90, 90, 90))
-        for i, (_, full, _) in enumerate(slides):
+        for i, (_, full, _, _) in enumerate(slides):
             sheet.paste(full.resize((w, h), Image.LANCZOS), (10 + i * (w + 10), 10))
         sheet.save(os.path.join(outdir, "contact.png"))
         print(f"{len(slides)} stills in {outdir}")

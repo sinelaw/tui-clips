@@ -132,6 +132,16 @@ redrawing. They are set in an alert box at their own pixel size
 1080-wide line), and a line that will not fit is an error rather than a
 clipped word. By default a caption travels with its slide; with
 `"in": "flash"` it pops in after the transition with a one-frame XOR flash.
+`"emphasis"` turns the caption's text heavy for a few frames once the slide
+has settled, and back — the eye goes to what changed, so it goes to the
+words. Heavy is the period's own trick: the bold glyphs struck again one
+font pixel down, which thickens every stroke without running letters
+together.
+
+`window(..., dashed=True)` and `arrow(..., dashed=True)` draw a part that
+is planned rather than built: a dotted frame with no shadow, a broken
+shaft. A diagram of where a design is going should not draw the parts that
+do not exist yet as solidly as the ones that do.
 
 Transitions are masks on the dot grid, stepped rather than eased (`step`
 frames per update; 2 at 30 fps is the 15 updates a second the hardware
