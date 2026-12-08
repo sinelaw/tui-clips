@@ -1338,6 +1338,37 @@ def test_tui_slides_renders_a_deck(tmp):
     check(len(neg) == 4, f"blink showed {len(neg)} negative frames, wanted 4: {ys[21:31]}")
 
 
+def test_tui_slides_progress_fills_across_each_hold(tmp):
+    ob, _ = _onebit()
+    if ob.FONT_PATH is None:
+        print("  skip: no unifont")
+        return
+    ts = _tui_slides()
+    im = Image.new("RGB", (240, 400), (255, 255, 255))
+    cfg = {"height": 20, "bottom": 4, "margin": 8}
+    runs = [(im, 10), (ImageChops.invert(im), 5)]
+    out = list(ts._with_progress(runs, cfg, 2))
+    check(sum(n for _, n in out) == 15, "progress changed the hold's length")
+
+    def filled(f):  # black pixels along the bar's middle row
+        y = 400 - 4 - 10
+        return sum(1 for x in range(12, 228) if f.getpixel((x, y)) == (0, 0, 0))
+    fills = [filled(f) for f, _ in out[:-1] if f.getpixel((5, 5)) == (255, 255, 255)]
+    check(fills == sorted(fills) and fills[0] < fills[-1], f"bar did not fill: {fills}")
+    last = out[-1][0]
+    check(sum(1 for x in range(12, 228) if last.getpixel((x, 390 - 4)) == (0, 0, 0)) > 200,
+          "bar is not full at the end of the hold")
+
+
+def _tui_slides():
+    import importlib.util
+    from importlib.machinery import SourceFileLoader
+    ld = SourceFileLoader("tui_slides", os.path.join(ROOT, "bin", "tui-slides"))
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("tui_slides", ld))
+    ld.exec_module(mod)
+    return mod
+
+
 def main():
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     for t in tests:

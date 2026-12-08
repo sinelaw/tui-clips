@@ -3,7 +3,8 @@
   "build": "slides.py",
   "size": [1080, 1920], "fps": 30, "dot": 4, "step": 2,
   "ground": "desktop",
-  "caption": {"px": 6, "bottom": 64, "margin": 24, "pad": 40, "in": "with"},
+  "caption": {"px": 6, "bottom": 80, "margin": 24, "pad": 40, "in": "with"},
+  "progress": {"height": 40, "bottom": 12, "margin": 24},
   "open": {"transition": "iris_open", "seconds": 0.7},
   "slides": [
     {"image": "s1.png", "hold": 3.5,
@@ -13,6 +14,7 @@
      "in": {"transition": "dissolve", "seconds": 0.8}},
     {"image": "s3.png", "hold": 3.0,
      "in": {"transition": "push", "direction": "up", "seconds": 0.6},
+     "progress": false,
      "blink": {"after": 1.0, "times": 3, "on": 4, "off": 4}}
   ],
   "close": {"transition": "iris_close", "seconds": 0.7, "hold": 0.5},

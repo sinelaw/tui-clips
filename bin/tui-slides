@@ -28,6 +28,12 @@ A spec:
                   "in": "with"},            // "with": travels with the slide;
                                             // "flash": pops in after the
                                             // transition, XOR-flashed
+      "progress": {"height": 24, "bottom": 16},  // optional: a bar along
+                                            // the bottom that fills across
+                                            // each hold, so the viewer can
+                                            // see when the next slide comes;
+                                            // a slide's "progress": false
+                                            // drops it (a closing card)
       "open":  {"transition": "iris_open", "seconds": 0.7},
       "slides": [
         {"image": "s1.png", "hold": 4.5,
@@ -128,10 +134,50 @@ def build_slides(spec, spec_path, outdir, scale=1):
     return out
 
 
+def progress_bar(im, frac, cfg, dot):
+    """The period's progress bar: a framed, shadowed well along the bottom
+    edge, filled solid from the left in whole dots."""
+    from PIL import ImageDraw
+    im = im.copy()
+    d = ImageDraw.Draw(im)
+    h = cfg.get("height", 6 * dot)
+    m = cfg.get("margin", 6 * dot)
+    y1 = im.height - cfg.get("bottom", 4 * dot)
+    x0, y0, x1 = m, y1 - h, im.width - m
+    b = dot  # one dot of frame, one of shadow, one of gap
+    d.rectangle([x0 + b, y0 + b, x1 + b, y1 + b], fill=onebit.BLACK)
+    d.rectangle([x0, y0, x1, y1], fill=onebit.WHITE, outline=onebit.BLACK, width=b)
+    inner = (x1 - x0 + 1) - 4 * b
+    w = int(inner * max(0.0, min(1.0, frac)) // dot) * dot
+    if w > 0:
+        d.rectangle([x0 + 2 * b, y0 + 2 * b, x0 + 2 * b + w - 1, y1 - 2 * b], fill=onebit.BLACK)
+    return im
+
+
+def _with_progress(runs, cfg, dot):
+    """Re-yield a hold's runs with a bar that fills across them, one run per
+    width the bar takes (it moves in whole dots, so most frames repeat)."""
+    total = sum(n for _, n in runs)
+    i = 0
+    for im, n in runs:
+        width = im.width - 2 * cfg.get("margin", 6 * dot) + 1 - 4 * dot
+        step = lambda f: int(width * f // dot)
+        k = 0
+        while k < n:
+            frac = (i + k + 1) / total
+            j = k + 1
+            while j < n and step((i + j + 1) / total) == step(frac):
+                j += 1
+            yield progress_bar(im, frac, cfg, dot), j - k
+            k = j
+        i += n
+
+
 def timeline(spec, slides, ground, fps, dot, step):
     """Yield (image, count) runs: every output frame of the deck, in order."""
     cap_in = spec.get("caption", {}).get("in", "with")
     flash_caption = cap_in == "flash"
+    prog = spec.get("progress")
 
     def t_frames(a, b, cfg):
         kind = cfg.get("transition", "cut")
@@ -141,33 +187,37 @@ def timeline(spec, slides, ground, fps, dot, step):
                          zoomrects=cfg.get("zoomrects", True), flash=cfg.get("flash", 0))
 
     prev = ground
+    prev_bar = False
     first = True
     for (bare, full, box), s in zip(slides, spec["slides"]):
         cfg = spec.get("open", {"transition": "cut"}) if first else s.get("in", {"transition": "cut"})
         first = False
+        bar = bool(prog) and s.get("progress", True) is not False
         target = bare if (flash_caption and box) else full
         for f in t_frames(prev, target, cfg):
-            yield f, 1
+            # between two beats that both count down, the bar stays put, empty
+            yield (progress_bar(f, 0, prog, dot) if bar and prev_bar else f), 1
         hold = round(s.get("hold", 3) * fps)
+        runs = []
         if flash_caption and box:
             nflash = s.get("caption_flash", 2)
-            yield tr.invert(full, box), nflash
+            runs.append((tr.invert(full, box), nflash))
             hold -= nflash
         bl = s.get("blink")
         if bl:
             lead = min(hold, round(bl.get("after", 1.0) * fps))
             if lead:
-                yield full, lead
+                runs.append((full, lead))
             hold -= lead
             neg = tr.invert(full)
             for _ in range(bl.get("times", 3)):
                 on, off = bl.get("on", 4), bl.get("off", 4)
-                yield neg, on
-                yield full, off
+                runs += [(neg, on), (full, off)]
                 hold -= on + off
         if hold > 0:
-            yield full, hold
-        prev = full
+            runs.append((full, hold))
+        yield from (_with_progress(runs, prog, dot) if bar else runs)
+        prev, prev_bar = full, bar
     close = spec.get("close")
     if close:
         for f in t_frames(prev, ground, close):
@@ -218,6 +268,8 @@ def main(argv=None):
     slides = build_slides(spec, a.spec, outdir, scale)
     size = slides[0][0].size
     dot = max(1, dot // scale)
+    if spec.get("progress") and scale != 1:
+        spec["progress"] = {k: v // scale for k, v in spec["progress"].items()}
     ground = ground_image(spec, size, dot)
 
     if a.stills:

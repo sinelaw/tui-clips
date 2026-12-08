@@ -141,6 +141,13 @@ managed): `iris_open` and `iris_close` (with the Finder's zoom rectangles),
 and `cut`. Any of them takes `"flash": N` for N inverted frames on arrival. A slide's
 `blink` alternates it with its own negative a few times once it has settled
 — a closing card's sign-off.
+
+`progress` puts the period's progress bar along the bottom edge: a framed
+well that fills, in whole dots, across each slide's hold, so a viewer can
+see how long until the next slide and does not scroll away from one that
+is about to change. It stays empty through a transition between two slides
+that both have it; a slide's `"progress": false` leaves it off (a closing
+card has nothing to wait for).
 The spec format is in the docstring of [`bin/tui-slides`](bin/tui-slides).
 
 ## What a screenshot is for
