@@ -8,6 +8,7 @@ on the event rather than near it.
 """
 from __future__ import annotations
 
+import json
 import math
 import os
 import shutil
@@ -1203,6 +1204,219 @@ def test_kitty_is_set_from_the_spec_alone(tmp):
     check("LIBGL_ALWAYS_SOFTWARE" not in x._child_env() or
           os.environ.get("LIBGL_ALWAYS_SOFTWARE") is not None,
           "... and only kitty does")
+
+# --------------------------------------------------------------- 1-bit decks
+
+def _onebit():
+    import onebit
+    import onebit_transitions
+    return onebit, onebit_transitions
+
+
+def _two_slides(w=120, h=80):
+    a = Image.new("RGB", (w, h), (255, 255, 255))
+    b = Image.new("RGB", (w, h), (0, 0, 0))
+    return a, b
+
+
+def test_onebit_transitions_end_on_the_new_slide_and_mix_nothing(tmp):
+    ob, tr = _onebit()
+    a, b = _two_slides()
+    for kind in tr.KINDS:
+        fr = tr.frames(kind, a, b, 9, dot=2, step=2, direction="down", strips=4,
+                       zoomrects=False)
+        check(len(fr) == 9, f"{kind}: {len(fr)} frames, wanted 9")
+        check(ImageChops.difference(fr[-1], b).getbbox() is None,
+              f"{kind}: last frame is not the new slide")
+        for i, f in enumerate(fr):
+            cols = {c for _, c in f.getcolors(1 << 16)}
+            check(cols <= {(0, 0, 0), (255, 255, 255)},
+                  f"{kind}: frame {i} has a colour that is neither slide's: {cols}")
+
+
+def test_onebit_dissolve_never_takes_a_pixel_back(tmp):
+    _, tr = _onebit()
+    a, b = _two_slides()
+    fr = tr.frames("dissolve", a, b, 16, dot=2, step=1)
+    prev = 0
+    for i, f in enumerate(fr):
+        n = sum(1 for p in f.convert("L").getdata() if p == 0)
+        check(n >= prev, f"dissolve frame {i} un-revealed pixels ({n} < {prev})")
+        prev = n
+    mid = fr[7].convert("L")  # 8/16: the 50% checkerboard
+    check(abs(sum(1 for p in mid.getdata() if p == 0) / (120 * 80) - 0.5) < 0.01,
+          "dissolve halfway is not a 50% stipple")
+
+
+def test_onebit_masks_move_in_whole_dots(tmp):
+    _, tr = _onebit()
+    for kind in ("iris_open", "blinds", "barn_open", "wipe", "dissolve"):
+        m = tr.mask(kind, 0.37, (120, 80), dot=4, direction="right", strips=3)
+        small = m.resize((30, 20), Image.NEAREST).resize((120, 80), Image.NEAREST)
+        check(ImageChops.difference(m, small).getbbox() is None,
+              f"{kind}: mask edge falls between dots")
+
+
+def test_onebit_flash_inverts_then_settles(tmp):
+    _, tr = _onebit()
+    a, b = _two_slides()
+    fr = tr.frames("cut", a, b, 1, flash=2)
+    check(len(fr) == 3, f"cut + flash 2 gave {len(fr)} frames")
+    check(fr[1].getpixel((5, 5)) == (255, 255, 255), "flash frame is not the inverse")
+
+
+def test_onebit_canvas_snaps_to_dots_and_refuses_diagonals(tmp):
+    ob, _ = _onebit()
+    if ob.FONT_PATH is None:
+        print("  skip: no unifont")
+        return
+    c = ob.Canvas(200, 120, dot=2, ground=None)
+    c.window(10, 10, 190, 110, "t")
+    big = c.image()
+    check(big.size == (200, 120), f"canvas output {big.size}")
+    small = big.resize((100, 60), Image.NEAREST).resize((200, 120), Image.NEAREST)
+    check(ImageChops.difference(big, small).getbbox() is None, "canvas has sub-dot detail")
+    try:
+        c.arrow(0, 0, 50, 50)
+        check(False, "a diagonal arrow was drawn")
+    except ValueError:
+        pass
+    c = ob.Canvas(200, 120, dot=2, color=0.0, ground=None)
+    check(c.ink(ob.BLUE) == (0, 0, 0), "colour 0 is not black and white")
+
+
+def test_onebit_caption_refuses_a_line_that_does_not_fit(tmp):
+    ob, _ = _onebit()
+    if ob.FONT_PATH is None:
+        print("  skip: no unifont")
+        return
+    im = Image.new("RGB", (1080, 1920), (255, 255, 255))
+    box = ob.caption(im, ["only by typed messages"], px=5)
+    check(box[0] >= 0 and box[2] <= 1080, f"caption box {box} leaves the frame")
+    try:
+        ob.caption(im, ["a line far too long to fit at this size"], px=5)
+        check(False, "an overflowing caption line was drawn")
+    except ValueError:
+        pass
+
+
+def test_tui_slides_renders_a_deck(tmp):
+    ob, _ = _onebit()
+    if ob.FONT_PATH is None or not shutil.which("ffmpeg"):
+        print("  skip: no unifont or ffmpeg")
+        return
+    import json
+    for i, shade in enumerate((255, 200), 1):
+        Image.new("RGB", (240, 400), (shade,) * 3).save(os.path.join(tmp, f"s{i}.png"))
+    spec = {"name": "t", "size": [240, 400], "fps": 10, "dot": 2, "step": 1,
+            "caption": {"px": 1, "bottom": 10, "margin": 8, "pad": 6},
+            "open": {"transition": "iris_open", "seconds": 0.5},
+            "slides": [{"image": "s1.png", "hold": 1, "caption": ["hi"]},
+                       {"image": "s2.png", "hold": 1,
+                        "in": {"transition": "blinds", "seconds": 0.5, "flash": 1},
+                        "blink": {"after": 0.2, "times": 2, "on": 2, "off": 1}}],
+            "close": {"transition": "barn_close", "seconds": 0.5, "hold": 0.2}}
+    sp = os.path.join(tmp, "deck.json")
+    with open(sp, "w") as f:
+        json.dump(spec, f)
+    out = os.path.join(tmp, "out")
+    subprocess.run([sys.executable, os.path.join(ROOT, "bin", "tui-slides"), sp,
+                    "--out", out], check=True, capture_output=True)
+    mp4 = os.path.join(out, "t.mp4")
+    check(os.path.exists(mp4), "no mp4 written")
+    n = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0",
+                        "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", mp4],
+                       capture_output=True, text=True).stdout.strip()
+    # open 5 + hold 10 + blinds 5 + flash 1 + hold 10 + close 5 + 2: the
+    # blink is taken out of its hold, not added to it
+    check(n == "38", f"deck has {n} frames, wanted 38")
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", mp4, "-vf", "crop=20:20:110:20",
+                          "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+                         capture_output=True).stdout
+    ys = [sum(raw[k:k + 400]) / 400 for k in range(0, len(raw), 400)]
+    # slide 2 is light grey; its blink shows the negative (dark) twice
+    neg = [i for i, y in enumerate(ys) if 21 <= i < 31 and y < 128]
+    check(len(neg) == 4, f"blink showed {len(neg)} negative frames, wanted 4: {ys[21:31]}")
+
+
+def test_tui_slides_progress_fills_across_each_hold(tmp):
+    ob, _ = _onebit()
+    if ob.FONT_PATH is None:
+        print("  skip: no unifont")
+        return
+    ts = _tui_slides()
+    im = Image.new("RGB", (240, 400), (255, 255, 255))
+    cfg = {"height": 20, "bottom": 4, "margin": 8}
+    runs = [(im, 10), (ImageChops.invert(im), 5)]
+    out = list(ts._with_progress(runs, cfg, 2))
+    check(sum(n for _, n in out) == 15, "progress changed the hold's length")
+
+    def filled(f):  # black pixels along the bar's middle row
+        y = 400 - 4 - 10
+        return sum(1 for x in range(12, 228) if f.getpixel((x, y)) == (0, 0, 0))
+    fills = [filled(f) for f, _ in out[:-1] if f.getpixel((5, 5)) == (255, 255, 255)]
+    check(fills == sorted(fills) and fills[0] < fills[-1], f"bar did not fill: {fills}")
+    last = out[-1][0]
+    check(sum(1 for x in range(12, 228) if last.getpixel((x, 390 - 4)) == (0, 0, 0)) > 200,
+          "bar is not full at the end of the hold")
+
+
+def test_tui_slides_caption_emphasis_pulses_through_the_hold(tmp):
+    ob, _ = _onebit()
+    if ob.FONT_PATH is None:
+        print("  skip: no unifont")
+        return
+    ts = _tui_slides()
+    Image.new("RGB", (240, 400), (255, 255, 255)).save(os.path.join(tmp, "s.png"))
+    spec = {"size": [240, 400], "dot": 2,
+            "caption": {"px": 2, "bottom": 10, "margin": 8, "pad": 6,
+                        "emphasis": {"after": 0.2, "frames": 2, "every": 0.5}},
+            "slides": [{"image": "s.png", "hold": 2, "caption": ["hi"]}]}
+    with open(os.path.join(tmp, "d.json"), "w") as f:
+        json.dump(spec, f)
+    slides = ts.build_slides(spec, os.path.join(tmp, "d.json"), tmp)
+    frames = []
+    for im, n in ts.timeline(spec, slides, Image.new("RGB", (240, 400)), 10, 2, 1):
+        frames += [im] * n
+    box = ob.caption_box(240, 400, ["hi"], px=2, margin=8, bottom=10, pad=6)
+    inner = (box[0] + 8, box[1] + 8, box[2] - 8, box[3] - 8)
+    ink = [sum(1 for p in f.crop(inner).convert("L").getdata() if p < 128) for f in frames]
+    rest = ink[1]
+    heavy = [i for i, n in enumerate(ink) if n > rest * 1.1]
+    # hold 20 frames from frame 1 (frame 0 is the cut in): heavy at 2, 7, 12, 17
+    want = [i + 1 for a in (2, 7, 12, 17) for i in (a, a + 1)]
+    check(heavy == want, f"caption went heavy on frames {heavy}, wanted {want}")
+    box_px = frames[1].getpixel((box[0] + 3, box[1] + 3))
+    check(all(f.getpixel((box[0] + 3, box[1] + 3)) == box_px for f in frames[1:]),
+          "the caption box itself changed during emphasis")
+
+
+def test_onebit_heavy_type_is_darker_and_no_wider(tmp):
+    ob, _ = _onebit()
+    if ob.FONT_PATH is None:
+        print("  skip: no unifont")
+        return
+    ims = {}
+    for w in (2, 3):
+        im = Image.new("L", (600, 200), 255)
+        ims[w] = (im, ob.draw_text(im, 300, 100, "web client", px=4, ink=0, weight=w))
+    ink = {w: sum(1 for p in im.getdata() if p == 0) for w, (im, _) in ims.items()}
+    check(ink[3] > ink[2] * 1.3, f"heavy is not visibly heavier: {ink}")
+    check(ims[3][1] == ims[2][1], "heavy type is wider than bold")
+    im = Image.new("L", (600, 200), 255)
+    ob.draw_text(im, 300, 100, "web client", px=4, ink=0, weight=2.5)
+    half = sum(1 for p in im.getdata() if p == 0)
+    check(ink[2] < half < ink[3], f"2.5 is not between bold and heavy: {ink}, {half}")
+
+
+def _tui_slides():
+    import importlib.util
+    from importlib.machinery import SourceFileLoader
+    ld = SourceFileLoader("tui_slides", os.path.join(ROOT, "bin", "tui-slides"))
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("tui_slides", ld))
+    ld.exec_module(mod)
+    return mod
+
 
 def main():
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_")]

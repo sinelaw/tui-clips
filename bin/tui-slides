@@ -1,0 +1,320 @@
+#!/usr/bin/env python3
+"""Build a slide video from a deck spec: stills, captions, 1-bit transitions.
+
+Where `tui-clip` films a program, this one films nothing. A deck is a list of
+still slides -- drawn by a script with `lib/onebit.py`, or any PNGs of the
+right size -- each held for a while, with a caption set from the spec and a
+period transition into it.
+
+    tui-slides deck.json             # build slides, render, encode
+    tui-slides deck.json --stills    # write each slide with its caption, stop
+    tui-slides deck.json --draft     # half size, fast encode
+
+A spec:
+
+    {
+      "name": "my-deck",                    // out/my-deck.mp4
+      "build": "slides.py",                 // optional; run as
+                                            //   python3 slides.py OUTDIR
+                                            // with lib/ on PYTHONPATH
+      "size": [1080, 1920], "fps": 30,
+      "dot": 2,                             // output px per dot (the slides')
+      "step": 2,                            // frames per transition update
+      "ground": "desktop",                  // before the first slide and after
+                                            // the last: desktop|black|white|#hex
+      "ground_pattern": "sparse",           // the desktop's stipple; match the
+                                            // slides' Canvas(ground=...)
+      "caption": {"px": 5, "bottom": 88,    // see onebit.caption
+                  "in": "with",             // "with": travels with the slide;
+                                            // "flash": pops in after the
+                                            // transition, XOR-flashed
+                  "weight": 2,              // the caption's resting weight
+                  "emphasis": {"after": 0.3,  // once settled, the caption's
+                               "frames": 9,   // text pulses a little heavier
+                               "weight": 2.5, // and back: a nudge to read it;
+                               "every": 1.0}},  // optional: again each second
+      "progress": {"height": 24, "bottom": 16},  // optional: a bar along
+                                            // the bottom that fills across
+                                            // each hold, so the viewer can
+                                            // see when the next slide comes;
+                                            // a slide's "progress": false
+                                            // drops it (a closing card)
+      "open":  {"transition": "iris_open", "seconds": 0.7},
+      "slides": [
+        {"image": "s1.png", "hold": 4.5,
+         "caption": ["first line", "second line"]},
+        {"image": "s2.png", "hold": 4,
+         "in": {"transition": "dissolve", "seconds": 0.8}},
+        {"image": "s3.png", "hold": 4,
+         "in": {"transition": "push", "direction": "up", "seconds": 0.6},
+         "blink": {"after": 1.0, "times": 3, "on": 4, "off": 4}}
+      ],
+      "close": {"transition": "iris_close", "seconds": 0.7, "hold": 0.5},
+      "encode": {"crf": 16, "preset": "slow"}
+    }
+
+`blink` alternates the settled slide with its own negative -- `times`
+rounds of `on` inverted frames and `off` plain ones, starting `after`
+seconds into the hold, and taken out of the hold rather than added to it.
+
+Image paths are relative to the build's output directory when there is a
+`build`, else to the spec. Transitions are listed in lib/onebit_transitions.py.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "lib"))
+from PIL import Image  # noqa: E402
+
+import onebit  # noqa: E402
+import onebit_transitions as tr  # noqa: E402
+
+
+def _strip_comments(text: str) -> str:
+    out = []
+    for line in text.splitlines():
+        q = False
+        for i, ch in enumerate(line):
+            if ch == '"' and (i == 0 or line[i - 1] != "\\"):
+                q = not q
+            if not q and line[i:i + 2] == "//":
+                line = line[:i]
+                break
+        out.append(line)
+    return "\n".join(out)
+
+
+def load_spec(path):
+    with open(path) as f:
+        return json.loads(_strip_comments(f.read()))
+
+
+def ground_image(spec, size, dot):
+    g = spec.get("ground", "desktop")
+    if g == "desktop":
+        return onebit.desktop(size[0], size[1], dot, spec.get("ground_pattern", "sparse"))
+    col = {"black": onebit.BLACK, "white": onebit.WHITE}.get(g) or onebit.parse_color(g)
+    return Image.new("RGB", size, col)
+
+
+def build_slides(spec, spec_path, outdir, scale=1):
+    """Run the spec's build script (if any) and return the slide images,
+    each as (without caption, with caption, caption box)."""
+    base = os.path.dirname(os.path.abspath(spec_path))
+    src_dir = base
+    if spec.get("build"):
+        src_dir = os.path.join(outdir, "slides")
+        os.makedirs(src_dir, exist_ok=True)
+        env = dict(os.environ)
+        env["PYTHONPATH"] = os.path.join(ROOT, "lib") + os.pathsep + env.get("PYTHONPATH", "")
+        subprocess.run([sys.executable, os.path.join(base, spec["build"]), src_dir],
+                       cwd=base, env=env, check=True)
+    size = tuple(spec.get("size", [1080, 1920]))
+    cap = dict(spec.get("caption", {}))
+    cap.pop("in", None)
+    emph = cap.pop("emphasis", None)
+    out = []
+    for i, s in enumerate(spec["slides"]):
+        p = os.path.join(src_dir, s["image"])
+        im = Image.open(p).convert("RGB")
+        if im.size != size:
+            raise SystemExit(f"{p}: {im.size[0]}x{im.size[1]}, the deck is {size[0]}x{size[1]}")
+        full, box, heavy = im.copy(), None, None
+        lines = s.get("caption")
+        if lines:
+            if isinstance(lines, str):
+                lines = lines.split("\n")
+            box = onebit.caption(full, lines, **cap)
+            if emph:
+                heavy = im.copy()
+                onebit.caption(heavy, lines, **{**cap, "weight": emph.get("weight", 2.5)})
+        if scale != 1:
+            ns = (size[0] // scale, size[1] // scale)
+            im, full = im.resize(ns, Image.NEAREST), full.resize(ns, Image.NEAREST)
+            heavy = heavy and heavy.resize(ns, Image.NEAREST)
+            box = box and tuple(v // scale for v in box)
+        out.append((im, full, box, heavy))
+    return out
+
+
+def progress_bar(im, frac, cfg, dot):
+    """The period's progress bar: a framed, shadowed well along the bottom
+    edge, filled solid from the left in whole dots."""
+    from PIL import ImageDraw
+    im = im.copy()
+    d = ImageDraw.Draw(im)
+    h = cfg.get("height", 6 * dot)
+    m = cfg.get("margin", 6 * dot)
+    y1 = im.height - cfg.get("bottom", 4 * dot)
+    x0, y0, x1 = m, y1 - h, im.width - m
+    b = dot  # one dot of frame, one of shadow, one of gap
+    d.rectangle([x0 + b, y0 + b, x1 + b, y1 + b], fill=onebit.BLACK)
+    d.rectangle([x0, y0, x1, y1], fill=onebit.WHITE, outline=onebit.BLACK, width=b)
+    inner = (x1 - x0 + 1) - 4 * b
+    w = int(inner * max(0.0, min(1.0, frac)) // dot) * dot
+    if w > 0:
+        d.rectangle([x0 + 2 * b, y0 + 2 * b, x0 + 2 * b + w - 1, y1 - 2 * b], fill=onebit.BLACK)
+    return im
+
+
+def _with_progress(runs, cfg, dot):
+    """Re-yield a hold's runs with a bar that fills across them, one run per
+    width the bar takes (it moves in whole dots, so most frames repeat)."""
+    total = sum(n for _, n in runs)
+    i = 0
+    for im, n in runs:
+        width = im.width - 2 * cfg.get("margin", 6 * dot) + 1 - 4 * dot
+        step = lambda f: int(width * f // dot)
+        k = 0
+        while k < n:
+            frac = (i + k + 1) / total
+            j = k + 1
+            while j < n and step((i + j + 1) / total) == step(frac):
+                j += 1
+            yield progress_bar(im, frac, cfg, dot), j - k
+            k = j
+        i += n
+
+
+def timeline(spec, slides, ground, fps, dot, step):
+    """Yield (image, count) runs: every output frame of the deck, in order."""
+    cap_in = spec.get("caption", {}).get("in", "with")
+    flash_caption = cap_in == "flash"
+    prog = spec.get("progress")
+
+    def t_frames(a, b, cfg):
+        kind = cfg.get("transition", "cut")
+        n = max(1, round(cfg.get("seconds", 0.6) * fps)) if kind != "cut" else 1
+        return tr.frames(kind, a, b, n, dot=dot, step=cfg.get("step", step),
+                         direction=cfg.get("direction"), strips=cfg.get("strips", 12),
+                         zoomrects=cfg.get("zoomrects", True), flash=cfg.get("flash", 0))
+
+    prev = ground
+    prev_bar = False
+    first = True
+    for (bare, full, box, heavy), s in zip(slides, spec["slides"]):
+        cfg = spec.get("open", {"transition": "cut"}) if first else s.get("in", {"transition": "cut"})
+        first = False
+        bar = bool(prog) and s.get("progress", True) is not False
+        target = bare if (flash_caption and box) else full
+        for f in t_frames(prev, target, cfg):
+            # between two beats that both count down, the bar stays put, empty
+            yield (progress_bar(f, 0, prog, dot) if bar and prev_bar else f), 1
+        hold = round(s.get("hold", 3) * fps)
+        # The hold, frame by frame, then run-length encoded: each effect
+        # paints its own span over the plain slide.
+        seq = [full] * hold
+        at = 0
+        if flash_caption and box:
+            nflash = s.get("caption_flash", 2)
+            seq[:nflash] = [tr.invert(full, box)] * min(nflash, hold)
+            at = nflash
+        em = spec.get("caption", {}).get("emphasis")
+        if em and heavy is not None:
+            a = at + round(em.get("after", 0.3) * fps)
+            n = em.get("frames", 9)
+            every = round(em["every"] * fps) if em.get("every") else None
+            while a < hold:
+                seq[a:a + n] = [heavy] * len(seq[a:a + n])
+                if not every:
+                    break
+                a += every
+        bl = s.get("blink")
+        if bl:
+            k = round(bl.get("after", 1.0) * fps)
+            neg = tr.invert(full)
+            on, off = bl.get("on", 4), bl.get("off", 4)
+            for _ in range(bl.get("times", 3)):
+                seq[k:k + on] = [neg] * len(seq[k:k + on])
+                k += on + off
+        runs = []
+        for f in seq:
+            if runs and runs[-1][0] is f:
+                runs[-1][1] += 1
+            else:
+                runs.append([f, 1])
+        runs = [tuple(r) for r in runs]
+        yield from (_with_progress(runs, prog, dot) if bar else runs)
+        prev, prev_bar = full, bar
+    close = spec.get("close")
+    if close:
+        for f in t_frames(prev, ground, close):
+            yield f, 1
+        yield ground, max(1, round(close.get("hold", 0.5) * fps))
+
+
+def encode(runs, out_path, size, fps, enc):
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+           "-s", f"{size[0]}x{size[1]}", "-r", str(fps), "-i", "-",
+           "-c:v", "libx264", "-preset", enc.get("preset", "slow"),
+           "-crf", str(enc.get("crf", 16)), "-tune", "animation",
+           "-pix_fmt", "yuv420p", "-movflags", "+faststart", out_path]
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+    total = 0
+    for im, count in runs:
+        b = im.convert("RGB").tobytes()
+        for _ in range(count):
+            p.stdin.write(b)
+        total += count
+    p.stdin.close()
+    if p.wait():
+        raise SystemExit("ffmpeg failed")
+    return total
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("spec")
+    ap.add_argument("--stills", action="store_true", help="write captioned slides, then stop")
+    ap.add_argument("--draft", action="store_true", help="half size, fast encode")
+    ap.add_argument("--out", default=os.path.join(ROOT, "out"))
+    a = ap.parse_args(argv)
+    if not shutil.which("ffmpeg") and not a.stills:
+        raise SystemExit("tui-slides needs ffmpeg")
+
+    spec = load_spec(a.spec)
+    name = spec.get("name") or os.path.splitext(os.path.basename(a.spec))[0]
+    outdir = os.path.join(a.out, name)
+    os.makedirs(outdir, exist_ok=True)
+    size = tuple(spec.get("size", [1080, 1920]))
+    fps = spec.get("fps", 30)
+    dot = spec.get("dot", 2)
+    step = spec.get("step", 2)
+    scale = 2 if a.draft else 1
+    if a.draft and (size[0] // 2) % dot:
+        scale = 1
+    slides = build_slides(spec, a.spec, outdir, scale)
+    size = slides[0][0].size
+    dot = max(1, dot // scale)
+    if spec.get("progress") and scale != 1:
+        spec["progress"] = {k: v // scale for k, v in spec["progress"].items()}
+    ground = ground_image(spec, size, dot)
+
+    if a.stills:
+        for i, (_, full, _, _) in enumerate(slides, 1):
+            full.save(os.path.join(outdir, f"slide-{i}.png"))
+        w, h = size[0] * 2 // 5, size[1] * 2 // 5
+        sheet = Image.new("RGB", (len(slides) * (w + 10) + 10, h + 20), (90, 90, 90))
+        for i, (_, full, _, _) in enumerate(slides):
+            sheet.paste(full.resize((w, h), Image.LANCZOS), (10 + i * (w + 10), 10))
+        sheet.save(os.path.join(outdir, "contact.png"))
+        print(f"{len(slides)} stills in {outdir}")
+        return
+
+    enc = dict(spec.get("encode", {}))
+    if a.draft:
+        enc.update(crf=30, preset="ultrafast")
+    out_path = os.path.join(a.out, f"{name}.mp4")
+    n = encode(timeline(spec, slides, ground, fps, dot, step), out_path, size, fps, enc)
+    print(f"{out_path}: {n} frames, {n / fps:.1f}s at {size[0]}x{size[1]}")
+
+
+if __name__ == "__main__":
+    main()

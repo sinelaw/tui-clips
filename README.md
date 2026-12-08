@@ -80,6 +80,90 @@ captured. Which is what makes the camera free — every frame is drawn at the
 scale it is seen at, so a section can fill the frame as cleanly as the ring
 did, with none of the resampling a zoom into a screenshot pays for.
 
+## Decks: `tui-slides`
+
+Some things have no screen to film and no numbers to plot — an architecture
+change, say, is boxes and arrows. `tui-slides` makes a short vertical video
+from still slides, in the style of a 1984 system manual: 1-bit window chrome
+with striped title bars, MacPaint stipple fills, pixel push buttons, a bitmap
+font with no anti-aliasing anywhere, and transitions a 1-bit frame buffer
+could afford.
+
+```sh
+./bin/tui-slides examples/onebit-deck/deck.json --stills   # captioned PNGs + contact sheet
+./bin/tui-slides examples/onebit-deck/deck.json --draft    # ~2s
+./bin/tui-slides examples/onebit-deck/deck.json            # out/onebit-deck.mp4
+```
+
+Needs `ffmpeg` and GNU Unifont (`apt install fonts-unifont`, or point
+`ONEBIT_FONT` at its `.otf`).
+
+A deck is two files. A **slides script** draws each slide with
+[`lib/onebit.py`](lib/onebit.py) — `window`, `button`, `panel`, `arrow`,
+`elbow`, `ants`, `tag`, `label`, `icon`, `wordmark` — in output-pixel
+coordinates that are snapped to a grid of dots (2×2 pixels by default) and
+scaled up with nearest neighbour, so every edge stays hard. For a vertical
+video watched in a phone's timeline, use 4px dots (`Canvas(dot=4)` and
+`"dot": 4` in the spec) and `"caption": {"px": 6}`: diagram text is then
+64px tall and captions 96px, which is what still reads once the feed
+shrinks the video. 48px text did not. That leaves room for about 30
+characters across a diagram and 18 a caption line, so shorten labels
+("LSP", not "language servers") and plan few, large boxes. `headline()`
+sets the few words bigger than that (a closing line) at their own pixel
+size, the way captions are. The desktop behind the windows defaults to the
+`sparse` stipple for the same reason: a denser one reads as a flat grey
+smear once the video is a thumbnail. A **deck spec**
+says how long each slide holds, what its caption says, and how it arrives.
+Like a clip spec, the slides belong with their subject; the example here has
+placeholder content to copy from.
+
+Two choices are built in, because they are what makes the style read:
+
+- **Shape carries meaning, not colour.** A `button` (rounded, outlined) and a
+  `panel` (square, stippled) stay distinct in pure black and white, so a
+  picture never depends on colour to be understood.
+- **Colour is a dial.** A `Canvas(color=k)` mixes every ink from black toward
+  its hue by `k`. Start a deck at 0 and raise it slide by slide, and the
+  colour fades in without a shape changing.
+
+Captions come from the spec, not the slide, so words change without
+redrawing. They are set in an alert box at their own pixel size
+(`caption.px`, 5 output pixels per font pixel by default: 24 characters to a
+1080-wide line), and a line that will not fit is an error rather than a
+clipped word. By default a caption travels with its slide; with
+`"in": "flash"` it pops in after the transition with a one-frame XOR flash.
+`"emphasis"` pulses the caption's text a little heavier for a few frames
+once the slide has settled, and back — the eye goes to what changed, so it
+goes to the words. `"every": 1.0` repeats it each second for the whole hold.
+Weight is the period's own trick, the same glyphs struck again with an
+offset: 2 is bold (one font pixel right), 3 heavy (and one down), and the
+default pulse is 2.5, half a font pixel down from bold. That is meant to be
+felt more than seen; regular to heavy was tried and was too loud, and so
+was reversing the box out, white on black, which reads as flicker rather
+than as emphasis.
+
+`window(..., dashed=True)` and `arrow(..., dashed=True)` draw a part that
+is planned rather than built: a dotted frame with no shadow, a broken
+shaft. A diagram of where a design is going should not draw the parts that
+do not exist yet as solidly as the ones that do.
+
+Transitions are masks on the dot grid, stepped rather than eased (`step`
+frames per update; 2 at 30 fps is the 15 updates a second the hardware
+managed): `iris_open` and `iris_close` (with the Finder's zoom rectangles),
+`dissolve` (ordered 4×4 Bayer passes through a 50% checkerboard), `blinds`,
+`barn_open`, `barn_close`, `wipe`, `push` (scrolls both slides by whole dots)
+and `cut`. Any of them takes `"flash": N` for N inverted frames on arrival. A slide's
+`blink` alternates it with its own negative a few times once it has settled
+— a closing card's sign-off.
+
+`progress` puts the period's progress bar along the bottom edge: a framed
+well that fills, in whole dots, across each slide's hold, so a viewer can
+see how long until the next slide and does not scroll away from one that
+is about to change. It stays empty through a transition between two slides
+that both have it; a slide's `"progress": false` leaves it off (a closing
+card has nothing to wait for).
+The spec format is in the docstring of [`bin/tui-slides`](bin/tui-slides).
+
 ## What a screenshot is for
 
 Three things about filming a terminal were learned by filming one, and none of
