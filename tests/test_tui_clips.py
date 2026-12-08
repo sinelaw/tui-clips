@@ -8,6 +8,7 @@ on the event rather than near it.
 """
 from __future__ import annotations
 
+import json
 import math
 import os
 import shutil
@@ -1358,6 +1359,36 @@ def test_tui_slides_progress_fills_across_each_hold(tmp):
     last = out[-1][0]
     check(sum(1 for x in range(12, 228) if last.getpixel((x, 390 - 4)) == (0, 0, 0)) > 200,
           "bar is not full at the end of the hold")
+
+
+def test_tui_slides_caption_emphasis_pulses_through_the_hold(tmp):
+    ob, _ = _onebit()
+    if ob.FONT_PATH is None:
+        print("  skip: no unifont")
+        return
+    ts = _tui_slides()
+    Image.new("RGB", (240, 400), (255, 255, 255)).save(os.path.join(tmp, "s.png"))
+    spec = {"size": [240, 400], "dot": 2,
+            "caption": {"px": 2, "bottom": 10, "margin": 8, "pad": 6,
+                        "emphasis": {"after": 0.2, "frames": 2, "every": 0.5}},
+            "slides": [{"image": "s.png", "hold": 2, "caption": ["hi"]}]}
+    with open(os.path.join(tmp, "d.json"), "w") as f:
+        json.dump(spec, f)
+    slides = ts.build_slides(spec, os.path.join(tmp, "d.json"), tmp)
+    frames = []
+    for im, n in ts.timeline(spec, slides, Image.new("RGB", (240, 400)), 10, 2, 1):
+        frames += [im] * n
+    box = ob.caption_box(240, 400, ["hi"], px=2, margin=8, bottom=10, pad=6)
+    inner = (box[0] + 8, box[1] + 8, box[2] - 8, box[3] - 8)
+    ink = [sum(1 for p in f.crop(inner).convert("L").getdata() if p < 128) for f in frames]
+    rest = ink[1]
+    heavy = [i for i, n in enumerate(ink) if n > rest * 1.5]
+    # hold 20 frames from frame 1 (frame 0 is the cut in): heavy at 2, 7, 12, 17
+    want = [i + 1 for a in (2, 7, 12, 17) for i in (a, a + 1)]
+    check(heavy == want, f"caption went heavy on frames {heavy}, wanted {want}")
+    box_px = frames[1].getpixel((box[0] + 3, box[1] + 3))
+    check(all(f.getpixel((box[0] + 3, box[1] + 3)) == box_px for f in frames[1:]),
+          "the caption box itself changed during emphasis")
 
 
 def test_onebit_heavy_type_is_darker_and_no_wider(tmp):

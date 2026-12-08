@@ -28,9 +28,12 @@ A spec:
                   "in": "with",             // "with": travels with the slide;
                                             // "flash": pops in after the
                                             // transition, XOR-flashed
+                  "weight": 1,              // the caption's resting weight
+                                            // (1 under emphasis, else 2)
                   "emphasis": {"after": 0.3,  // once settled, the caption's
-                               "frames": 9,   // text goes heavy for a beat
-                               "weight": 3}}, // and back: a nudge to read it
+                               "frames": 9,   // text pulses heavy and back:
+                               "weight": 3,   // a nudge to read it;
+                               "every": 1.0}},  // optional: again each second
       "progress": {"height": 24, "bottom": 16},  // optional: a bar along
                                             // the bottom that fills across
                                             // each hold, so the viewer can
@@ -118,6 +121,8 @@ def build_slides(spec, spec_path, outdir, scale=1):
     cap = dict(spec.get("caption", {}))
     cap.pop("in", None)
     emph = cap.pop("emphasis", None)
+    if emph and "weight" not in cap:
+        cap["weight"] = 1   # rest regular, so the pulse to heavy is a real change
     out = []
     for i, s in enumerate(spec["slides"]):
         p = os.path.join(src_dir, s["image"])
@@ -132,7 +137,7 @@ def build_slides(spec, spec_path, outdir, scale=1):
             box = onebit.caption(full, lines, **cap)
             if emph:
                 heavy = im.copy()
-                onebit.caption(heavy, lines, **cap, weight=emph.get("weight", 3))
+                onebit.caption(heavy, lines, **{**cap, "weight": emph.get("weight", 3)})
         if scale != 1:
             ns = (size[0] // scale, size[1] // scale)
             im, full = im.resize(ns, Image.NEAREST), full.resize(ns, Image.NEAREST)
@@ -217,7 +222,13 @@ def timeline(spec, slides, ground, fps, dot, step):
         em = spec.get("caption", {}).get("emphasis")
         if em and heavy is not None:
             a = at + round(em.get("after", 0.3) * fps)
-            seq[a:a + em.get("frames", 9)] = [heavy] * len(seq[a:a + em.get("frames", 9)])
+            n = em.get("frames", 9)
+            every = round(em["every"] * fps) if em.get("every") else None
+            while a < hold:
+                seq[a:a + n] = [heavy] * len(seq[a:a + n])
+                if not every:
+                    break
+                a += every
         bl = s.get("blink")
         if bl:
             k = round(bl.get("after", 1.0) * fps)
