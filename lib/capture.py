@@ -546,7 +546,15 @@ class Session:
         origin, and a spec that says column 38 means column 38 of the program,
         not of whatever the display happens to have put behind it.
         """
-        self._xdo("mousemove", "--sync", "--window", self.wid, x, y)
+        # --sync waits to see the pointer arrive, and under a busy grab loop
+        # that wait can run for fifteen seconds while the run films a frozen
+        # screen. A second is plenty for a move that is going to land.
+        try:
+            subprocess.run(["xdotool", "mousemove", "--sync", "--window",
+                            self.wid, str(x), str(y)],
+                           env=self._child_env(), check=False, timeout=1.0)
+        except subprocess.TimeoutExpired:
+            pass
 
     def _mark(self, x: int, y: int, down: bool, visible=True) -> None:
         self.pointer.append({"t": time.time(), "x": x, "y": y,
