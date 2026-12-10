@@ -601,9 +601,14 @@ class Renderer:
 
         self.f_label = ImageFont.truetype(BOLD, self.k(40))
         self.f_meta = ImageFont.truetype(MONO, self.k(24))
-        self.f_hdr = ImageFont.truetype(BOLD, self.k(38))
-        self.f_cap = ImageFont.truetype(BOLD, self.k(40))
-        self.f_sub = ImageFont.truetype(MONO, self.k(23))
+        # A phone feed shows the frame at a third of its size, so a clip made
+        # for one wants its words larger than the defaults; the bar's layout
+        # below is derived from these, so it grows with them.
+        self.head_px = self.k(r.get("head_size", 40))
+        self.sub_px = self.k(r.get("sub_size", 23))
+        self.f_hdr = ImageFont.truetype(BOLD, self.k(r.get("header_size", 38)))
+        self.f_cap = ImageFont.truetype(BOLD, self.head_px)
+        self.f_sub = ImageFont.truetype(MONO, self.sub_px)
         self.f_note = ImageFont.truetype(BOLD, self.k(r.get("note_size", 30)))
         # Small, for the chips an `explode` beat hangs off its pieces.
         self.f_chip = ImageFont.truetype(BOLD, self.k(r.get("chip_size", 26)))
@@ -2053,12 +2058,19 @@ class Renderer:
         # No tick without words beside it. A clip that says its piece in the
         # frame leaves this bar empty, and an accent mark alone in an empty bar
         # is a label for nothing.
+        # Laid out from the font sizes: at the defaults (40/23) these come
+        # to the head at +50, the sub at +92 and the tick over 44..84.
+        hp, sp = self.head_px, self.sub_px
+        cs = hp / self.k(40)
+        hy = ty + round(self.k(50) * cs)
+        sy = hy + hp / 2 + hp * 0.2625 + sp / 2
+        tx = self.k(32)
         if head or sub:
-            d.rectangle([self.k(32), ty + self.k(44), self.k(40),
-                         ty + self.k(84)], fill=fade_c(accent, ca))
-        d.text((self.k(60), ty + self.k(50)), head, font=self.f_cap,
+            d.rectangle([tx, hy - round(hp * 0.15), tx + round(self.k(8) * cs),
+                         hy + round(hp * 0.85)], fill=fade_c(accent, ca))
+        d.text((tx + round(self.k(28) * cs), hy), head, font=self.f_cap,
                fill=fade_c(th["fg"], ca), anchor="lm")
-        d.text((self.k(60), ty + self.k(92)), sub, font=self.f_sub,
+        d.text((tx + round(self.k(28) * cs), sy), sub, font=self.f_sub,
                fill=fade_c(th["muted"], ca), anchor="lm")
         return cv
 
