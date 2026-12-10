@@ -616,6 +616,9 @@ the dimmed bands, the captions, the outro — is identical.
                "hold": 1.8, "pan": 0.4, "push": 0.9, "outro": 1.0},
     "theme": {"after": [74, 222, 128]},   // any of bg, caption_bg, panel_border,
                                           // muted, fg, before, after
+    "head_size": 40, "sub_size": 23,      // caption bar text, px; the bar's layout
+    "header_size": 38,                    // follows (raise caption_height with them)
+    "header_height": 100, "caption_height": 130,
     "annotations": [                  // one beat each
       {"rows": [3, 7],                // cells, half-open: 3..6, so last_row + 1
        "cols": [0.2, 62.5],           // optional, defaults to the full width
