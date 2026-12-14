@@ -85,6 +85,8 @@ def main() -> None:
     ap.add_argument("--settle", type=float, default=8.0)
     ap.add_argument("--out")
     ap.add_argument("--env", action="append", default=[])
+    ap.add_argument("--term-opt", action="append", default=[],
+                    help="an extra terminal option (kitty: passed as -o)")
     ap.add_argument("--term", default="xfce4-terminal", choices=capture.Session.TERMS)
     ap.add_argument("--backend", default="xwd",
                     choices=["xwd", "import", "x11grab"],
@@ -144,7 +146,7 @@ def main() -> None:
         font=args.font, workdir=args.workdir, settle=args.settle,
         term=args.term, backend=args.backend, grab_fps=args.grab_fps,
         key_settle=args.key_settle, type_settle=args.type_settle,
-        locale=args.locale, env=env)
+        locale=args.locale, env=env, term_opts=args.term_opt)
 
     drain = args.drain_dir or os.path.join(
         os.path.dirname(os.path.abspath(args.out)), "drain")

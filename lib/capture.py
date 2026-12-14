@@ -259,8 +259,12 @@ class Session:
                  font="JetBrains Mono 21", workdir=None, settle=8.0,
                  term="xfce4-terminal", backend="xwd", grab_fps=30.0,
                  key_settle=None, type_settle=0.4, locale="C.UTF-8",
-                 env=None):
+                 env=None, term_opts=None):
         self.display, self.screen = display, screen
+        # Extra terminal options from the spec (kitty only: each one an
+        # `-o`), e.g. a `symbol_map` sending a script the main font lacks
+        # to a font that has it.
+        self.term_opts = list(term_opts or [])
         self.geometry, self.font = geometry, font
         self.workdir = workdir or os.getcwd()
         self.settle = float(settle)
@@ -382,6 +386,7 @@ class Session:
             # font when it is installed, not from whatever has the glyph.
             if "Nerd Font" not in fam and has_font(NERD_SYMBOLS):
                 opts.append(f"symbol_map {NERD_RANGES} {NERD_SYMBOLS}")
+            opts += self.term_opts
             argv = ["kitty", "--config", "NONE", "--class", KITTY_CLASS,
                     "--directory", self.workdir]
             for o in opts:

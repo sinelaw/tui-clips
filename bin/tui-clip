@@ -105,6 +105,8 @@ def capture(spec: dict, pane: str, out_png: str, proj: str, scratch: str,
             "--keep-display"]
     if cap.get("key_settle") is not None:
         argv += ["--key-settle", str(cap["key_settle"])]
+    for o in cap.get("term_options", []):
+        argv += ["--term-opt", o]
     if cap.get("verify"):
         argv += ["--verify", json.dumps(cap["verify"])]
     if report_path:
