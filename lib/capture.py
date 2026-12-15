@@ -527,10 +527,16 @@ class Session:
             self._xdo("key", "--window", self.wid, spec)
         time.sleep(self.key_settle if settle is None else float(settle))
 
-    def type(self, text: str, settle: float | None = None) -> None:
+    def type(self, text: str, settle: float | None = None,
+             delay: int = 40) -> None:
         # Typing gets a longer settle than a single key: a program that
         # reacts per character is still catching up when the last one lands.
-        self._xdo("type", "--window", self.wid, "--delay", 40, text)
+        # `delay` is the pause after each character. A character the keymap
+        # lacks (Hebrew on a US map) is typed by binding it to a spare key and
+        # unbinding it after that pause; the terminal looks the key up when it
+        # gets to it, so a short pause can unbind first and drop the letter.
+        # Typing such text one character per step drops letters the same way.
+        self._xdo("type", "--window", self.wid, "--delay", int(delay), text)
         time.sleep(self.type_settle if settle is None else float(settle))
 
     # -- the mouse ----------------------------------------------------------

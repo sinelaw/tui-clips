@@ -172,7 +172,7 @@ def main() -> None:
             elif kind == "type":
                 if value.strip().startswith("{"):
                     d = json.loads(value)
-                    s.type(d["text"], d.get("settle"))
+                    s.type(d["text"], d.get("settle"), d.get("delay", 40))
                 else:
                     s.type(value)
             elif kind == "sleep":

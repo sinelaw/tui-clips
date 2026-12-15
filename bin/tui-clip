@@ -139,6 +139,8 @@ def step_argv(step: dict, pane: str, shots_dir: str, ctx: dict) -> list[str]:
         d = {"text": step["type"]}
         if "settle" in step:
             d["settle"] = float(step["settle"])
+        if "delay" in step:
+            d["delay"] = int(step["delay"])
         return ["--type", json.dumps(d) if len(d) > 1 else step["type"]]
     if "sleep" in step:
         return ["--sleep", str(step["sleep"])]
